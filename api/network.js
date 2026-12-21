@@ -1,5 +1,5 @@
 const { getBaseUrl, getStorageProvider } = require('./_lib/store');
-const { LIMITS } = require('./_lib/limits');
+const { LIMITS, isRedisEnabled } = require('./_lib/limits');
 
 module.exports = async (req, res) => {
   const baseUrl = getBaseUrl(req);
@@ -8,6 +8,7 @@ module.exports = async (req, res) => {
     baseUrl,
     mode: 'cloud',
     storage: getStorageProvider(),
+    rateLimit: isRedisEnabled() ? 'upstash' : 'memory',
     lanAddresses: [],
     limits: {
       maxFileBytes: LIMITS.MAX_FILE_BYTES,

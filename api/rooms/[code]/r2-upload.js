@@ -9,7 +9,7 @@ const {
   getRequestPin,
   verifyRoomPin,
 } = require('../../_lib/store');
-const { LIMITS, checkRateLimit, isAllowedMediaType } = require('../../_lib/limits');
+const { LIMITS, checkRateLimit, checkPinLockout, recordPinFailure, isAllowedMediaType } = require('../../_lib/limits');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
@@ -18,7 +18,7 @@ module.exports = async (req, res) => {
   if (!isR2Enabled()) {
     return res.status(400).json({ error: 'Cloudflare R2 is not configured yet' });
   }
-  if (!checkRateLimit(req, res, 'upload_sign', LIMITS.UPLOAD_PER_10_MIN, 10 * 60 * 1000)) {
+  if (!(await checkRateLimit(req, res, 'upload_sign', LIMITS.UPLOAD_PER_10_MIN, 10 * 60 * 1000))) {
     return;
   }
 
@@ -32,7 +32,12 @@ module.exports = async (req, res) => {
     if (!meta) {
       return res.status(404).json({ error: 'This link has expired or does not exist.' });
     }
-    if (!verifyRoomPin(meta, getRequestPin(req))) {
+    const pin = getRequestPin(req);
+    if (meta.pinHash && pin && !(await checkPinLockout(req, res, code))) {
+      return;
+    }
+    if (!verifyRoomPin(meta, pin)) {
+      if (meta.pinHash && pin) await recordPinFailure(req, code);
       return res.status(401).json({ error: 'PIN required.' });
     }
 

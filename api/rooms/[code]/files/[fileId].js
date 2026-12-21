@@ -6,6 +6,7 @@ const {
   getRequestPin,
   verifyRoomPin,
 } = require('../../../_lib/store');
+const { checkPinLockout, recordPinFailure } = require('../../../_lib/limits');
 
 module.exports = async (req, res) => {
   if (req.method !== 'DELETE') {
@@ -22,7 +23,12 @@ module.exports = async (req, res) => {
   try {
     const meta = await readRoomMeta(code);
     if (!meta) return res.status(404).json({ error: 'Room not found' });
-    if (!verifyRoomPin(meta, getRequestPin(req))) {
+    const pin = getRequestPin(req);
+    if (meta.pinHash && pin && !(await checkPinLockout(req, res, code))) {
+      return;
+    }
+    if (!verifyRoomPin(meta, pin)) {
+      if (meta.pinHash && pin) await recordPinFailure(req, code);
       return res.status(401).json({ error: 'PIN required.' });
     }
 

@@ -7,6 +7,7 @@ const {
   getRequestPin,
   verifyRoomPin,
 } = require('../_lib/store');
+const { checkPinLockout, recordPinFailure, clearPinFailures } = require('../_lib/limits');
 
 module.exports = async (req, res) => {
   const code = String(req.query.code || '').toUpperCase();
@@ -23,15 +24,22 @@ module.exports = async (req, res) => {
     }
 
     const pin = getRequestPin(req);
-    if (!verifyRoomPin(meta, pin)) {
-      return res.status(401).json({
-        error: pin ? 'Incorrect 4-digit PIN.' : 'PIN required to open this roll.',
-        pinRequired: true,
-        code: meta.code,
-        mode: meta.mode,
-        title: meta.title,
-        expiresAt: meta.expiresAt,
-      });
+    if (meta.pinHash) {
+      if (pin && !(await checkPinLockout(req, res, code))) {
+        return;
+      }
+      if (!verifyRoomPin(meta, pin)) {
+        if (pin) await recordPinFailure(req, code);
+        return res.status(401).json({
+          error: pin ? 'Incorrect 4-digit PIN.' : 'PIN required to open this roll.',
+          pinRequired: true,
+          code: meta.code,
+          mode: meta.mode,
+          title: meta.title,
+          expiresAt: meta.expiresAt,
+        });
+      }
+      if (pin) await clearPinFailures(req, code);
     }
 
     if (req.method === 'DELETE') {

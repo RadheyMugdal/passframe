@@ -9,14 +9,14 @@ const {
   getRequestPin,
   verifyRoomPin,
 } = require('../../_lib/store');
-const { LIMITS, checkRateLimit } = require('../../_lib/limits');
+const { LIMITS, checkRateLimit, checkPinLockout, recordPinFailure } = require('../../_lib/limits');
 
 module.exports = async (req, res) => {
   const code = String(req.query.code || '').toUpperCase();
   if (!ROOM_CODE_REGEX.test(code)) {
     return res.status(400).json({ error: 'Invalid room code' });
   }
-  if (!checkRateLimit(req, res, 'zip_download', LIMITS.ZIP_PER_10_MIN, 600000)) {
+  if (!(await checkRateLimit(req, res, 'zip_download', LIMITS.ZIP_PER_10_MIN, 600000))) {
     return;
   }
 
@@ -25,7 +25,12 @@ module.exports = async (req, res) => {
     if (!meta) {
       return res.status(404).json({ error: 'This link has expired or does not exist.' });
     }
-    if (!verifyRoomPin(meta, getRequestPin(req))) {
+    const pin = getRequestPin(req);
+    if (meta.pinHash && pin && !(await checkPinLockout(req, res, code))) {
+      return;
+    }
+    if (!verifyRoomPin(meta, pin)) {
+      if (meta.pinHash && pin) await recordPinFailure(req, code);
       return res.status(401).json({ error: 'PIN required.' });
     }
 
