@@ -547,7 +547,7 @@
 
         <button type="button" class="sender-pick-btn" id="sender-pick-btn">
           <span>＋ Select Photos &amp; Videos</span>
-          <small>JPEG · HEIC · PNG · MP4 · MOV (up to 250 MB each)</small>
+          <small>Max 50 MB each · 500 MB / 100 files per room</small>
         </button>
 
         <div id="sender-progress" hidden>
@@ -611,8 +611,8 @@
     const uploadZoneHtml = `
       <div class="upload-zone" id="upload-zone">
         <div class="upload-zone-info">
-          <strong>Drop original photos or 4K videos here</strong>
-          <span>Zero compression · HEIC, RAW, JPEG, PNG, MP4, MOV preserved</span>
+          <strong>Drop original photos or videos here</strong>
+          <span>Zero compression · Max 50 MB/file · 500 MB &amp; 100 files/room</span>
         </div>
         <div class="upload-controls">
           <input
@@ -853,6 +853,43 @@
 
   async function handleUpload(files) {
     if (!state.room || !files.length) return;
+
+    const maxFileBytes = state.networkInfo?.limits?.maxFileBytes || 50 * 1024 * 1024;
+    const maxRoomBytes = state.networkInfo?.limits?.maxRoomBytes || 500 * 1024 * 1024;
+    const maxRoomFiles = state.networkInfo?.limits?.maxRoomFiles || 100;
+    const maxBatchFiles = state.networkInfo?.limits?.maxBatchFiles || 30;
+
+    if (files.length > maxBatchFiles) {
+      showToast(`Please select up to ${maxBatchFiles} files at a time.`, 'error');
+      return;
+    }
+    if ((state.room.fileCount || 0) >= maxRoomFiles) {
+      showToast(`This room reached its limit of ${maxRoomFiles} files.`, 'error');
+      return;
+    }
+    const oversized = files.filter((f) => (f.size || 0) > maxFileBytes);
+    const validFiles = files.filter((f) => (f.size || 0) <= maxFileBytes);
+    if (oversized.length > 0) {
+      showToast(
+        `${oversized.length} file${oversized.length === 1 ? '' : 's'} skipped (over ${Math.round(
+          maxFileBytes / (1024 * 1024)
+        )} MB limit).`,
+        'error'
+      );
+    }
+    if (validFiles.length === 0) return;
+
+    const availableCount = Math.max(0, maxRoomFiles - (state.room.fileCount || 0));
+    const batch = validFiles.slice(0, availableCount);
+    if (batch.length < validFiles.length) {
+      showToast(`Only adding ${batch.length} files to stay within the ${maxRoomFiles}-file room limit.`, 'info');
+    }
+    if ((state.room.totalBytes || 0) + (batch[0]?.size || 0) > maxRoomBytes) {
+      showToast(`Room storage limit (${Math.round(maxRoomBytes / (1024 * 1024))} MB) reached.`, 'error');
+      return;
+    }
+    files = batch;
+
     const uploaderEl =
       document.getElementById('sender-name-input') ||
       document.getElementById('uploader-name-input');
@@ -951,7 +988,11 @@
               const signRes = await fetch(`/api/rooms/${state.room.code}/r2-upload`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ filename: f.name || safeName, contentType }),
+                body: JSON.stringify({
+                  filename: f.name || safeName,
+                  contentType,
+                  size: f.size || 0,
+                }),
               });
               if (!signRes.ok) {
                 const errBody = await signRes.json().catch(() => ({}));

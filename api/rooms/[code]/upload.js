@@ -1,9 +1,13 @@
 const { handleUpload } = require('@vercel/blob/client');
-const { ROOM_CODE_REGEX, roomExists } = require('../../_lib/store');
+const { ROOM_CODE_REGEX, readRoom } = require('../../_lib/store');
+const { LIMITS, checkRateLimit } = require('../../_lib/limits');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+  if (!checkRateLimit(req, res, 'upload_sign', LIMITS.UPLOAD_PER_10_MIN, 10 * 60 * 1000)) {
+    return;
   }
 
   const code = String(req.query.code || '').toUpperCase();
@@ -21,21 +25,27 @@ module.exports = async (req, res) => {
         if (!pathname.startsWith(`rooms/${code}/media/`)) {
           throw new Error('Invalid upload destination');
         }
-        const exists = await roomExists(code);
-        if (!exists) {
+        const room = await readRoom(code);
+        if (!room) {
           throw new Error('This link has expired or does not exist.');
+        }
+        if (room.fileCount >= LIMITS.MAX_ROOM_FILES) {
+          throw new Error(`This room reached the maximum of ${LIMITS.MAX_ROOM_FILES} files.`);
+        }
+        if (room.totalBytes >= LIMITS.MAX_ROOM_BYTES) {
+          throw new Error(
+            `This room reached its ${Math.round(LIMITS.MAX_ROOM_BYTES / (1024 * 1024))} MB storage limit.`
+          );
         }
         return {
           addRandomSuffix: true,
           allowOverwrite: false,
-          maximumSizeInBytes: 250 * 1024 * 1024, // 250 MB per original file
+          maximumSizeInBytes: LIMITS.MAX_FILE_BYTES,
+          allowedContentTypes: ['image/*', 'video/*'],
           tokenPayload: JSON.stringify({ code }),
         };
       },
-      onUploadCompleted: async () => {
-        // Metadata is recorded explicitly by the client via POST /api/rooms/:code/files
-        // so it works reliably in both preview and production without webhook delays.
-      },
+      onUploadCompleted: async () => {},
     });
     res.status(200).json(jsonResponse);
   } catch (err) {

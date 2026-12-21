@@ -7,10 +7,14 @@ const {
   sanitizeFilename,
   inferKind,
 } = require('../../_lib/store');
+const { LIMITS, checkRateLimit, isAllowedMediaType } = require('../../_lib/limits');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+  if (!checkRateLimit(req, res, 'upload_meta', LIMITS.UPLOAD_PER_10_MIN, 10 * 60 * 1000)) {
+    return;
   }
 
   const code = String(req.query.code || '').toUpperCase();
@@ -29,16 +33,41 @@ module.exports = async (req, res) => {
     if (items.length === 0) {
       return res.status(400).json({ error: 'No files provided' });
     }
+    if (items.length > LIMITS.MAX_BATCH_FILES) {
+      return res.status(400).json({ error: `Max ${LIMITS.MAX_BATCH_FILES} files per upload.` });
+    }
 
     const uploader = String(body.uploader || 'Guest').trim().slice(0, 32) || 'Guest';
     const created = [];
+    let runningCount = room.fileCount;
+    let runningBytes = room.totalBytes;
 
     for (const item of items) {
       const originalName = sanitizeFilename(item.originalName);
       const ext = path.extname(originalName).toLowerCase();
       const mimeType = String(item.mimeType || 'application/octet-stream');
+      const size = Number(item.size) || 0;
       const blobUrl = String(item.blobUrl || '');
+
       if (!blobUrl.startsWith('https://')) continue;
+      if (!isAllowedMediaType(mimeType, ext)) {
+        return res.status(415).json({ error: 'Only photos and videos are allowed.' });
+      }
+      if (size > LIMITS.MAX_FILE_BYTES) {
+        return res.status(413).json({
+          error: `File exceeds ${Math.round(LIMITS.MAX_FILE_BYTES / (1024 * 1024))} MB limit.`,
+        });
+      }
+      if (runningCount >= LIMITS.MAX_ROOM_FILES) {
+        return res.status(413).json({
+          error: `Room reached its ${LIMITS.MAX_ROOM_FILES}-file limit.`,
+        });
+      }
+      if (runningBytes + size > LIMITS.MAX_ROOM_BYTES) {
+        return res.status(413).json({
+          error: `Room reached its ${Math.round(LIMITS.MAX_ROOM_BYTES / (1024 * 1024))} MB limit.`,
+        });
+      }
 
       const id = crypto.randomUUID();
       const record = {
@@ -46,7 +75,7 @@ module.exports = async (req, res) => {
         originalName,
         mimeType,
         kind: inferKind(mimeType, ext),
-        size: Number(item.size) || 0,
+        size,
         width: Number(item.width) || null,
         height: Number(item.height) || null,
         uploader,
@@ -58,6 +87,8 @@ module.exports = async (req, res) => {
       };
       await saveFileMeta(code, record);
       created.push(record);
+      runningCount += 1;
+      runningBytes += size;
     }
 
     const updatedRoom = await readRoom(code);

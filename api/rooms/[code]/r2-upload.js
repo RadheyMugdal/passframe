@@ -1,10 +1,12 @@
+const path = require('path');
 const {
   ROOM_CODE_REGEX,
   isR2Enabled,
-  roomExists,
+  readRoom,
   sanitizeFilename,
   createPresignedUploadUrl,
 } = require('../../_lib/store');
+const { LIMITS, checkRateLimit, isAllowedMediaType } = require('../../_lib/limits');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
@@ -13,6 +15,9 @@ module.exports = async (req, res) => {
   if (!isR2Enabled()) {
     return res.status(400).json({ error: 'Cloudflare R2 is not configured yet' });
   }
+  if (!checkRateLimit(req, res, 'upload_sign', LIMITS.UPLOAD_PER_10_MIN, 10 * 60 * 1000)) {
+    return;
+  }
 
   const code = String(req.query.code || '').toUpperCase();
   if (!ROOM_CODE_REGEX.test(code)) {
@@ -20,17 +25,38 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const exists = await roomExists(code);
-    if (!exists) {
+    const room = await readRoom(code);
+    if (!room) {
       return res.status(404).json({ error: 'This link has expired or does not exist.' });
     }
 
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
-    const safeName = sanitizeFilename(body.filename || 'frame')
-      .replace(/[^a-zA-Z0-9._-]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, 120) || 'frame';
+    const rawName = sanitizeFilename(body.filename || 'frame');
+    const ext = path.extname(rawName).toLowerCase();
     const contentType = String(body.contentType || 'application/octet-stream');
+    const fileSize = Number(body.size) || 0;
+
+    if (!isAllowedMediaType(contentType, ext)) {
+      return res.status(415).json({ error: 'Only photos and videos are allowed.' });
+    }
+    if (fileSize > LIMITS.MAX_FILE_BYTES) {
+      return res.status(413).json({
+        error: `File exceeds the ${Math.round(LIMITS.MAX_FILE_BYTES / (1024 * 1024))} MB per-file limit.`,
+      });
+    }
+    if (room.fileCount >= LIMITS.MAX_ROOM_FILES) {
+      return res.status(413).json({
+        error: `This room reached the maximum of ${LIMITS.MAX_ROOM_FILES} files.`,
+      });
+    }
+    if (room.totalBytes + fileSize > LIMITS.MAX_ROOM_BYTES) {
+      return res.status(413).json({
+        error: `This room reached its ${Math.round(LIMITS.MAX_ROOM_BYTES / (1024 * 1024))} MB storage limit.`,
+      });
+    }
+
+    const safeName =
+      rawName.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 120) || 'frame';
     const prefix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const key = `rooms/${code}/media/${prefix}-${safeName}`;
 

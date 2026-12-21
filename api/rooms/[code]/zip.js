@@ -1,11 +1,15 @@
 const path = require('path');
 const { Readable } = require('stream');
 const { ROOM_CODE_REGEX, readRoom } = require('../../_lib/store');
+const { LIMITS, checkRateLimit } = require('../../_lib/limits');
 
 module.exports = async (req, res) => {
   const code = String(req.query.code || '').toUpperCase();
   if (!ROOM_CODE_REGEX.test(code)) {
     return res.status(400).json({ error: 'Invalid room code' });
+  }
+  if (!checkRateLimit(req, res, 'zip_download', LIMITS.ZIP_PER_10_MIN, 10 * 60 * 1000)) {
+    return;
   }
 
   try {

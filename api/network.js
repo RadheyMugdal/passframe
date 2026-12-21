@@ -1,4 +1,5 @@
 const { getBaseUrl, getStorageProvider } = require('./_lib/store');
+const { LIMITS } = require('./_lib/limits');
 
 module.exports = async (req, res) => {
   const baseUrl = getBaseUrl(req);
@@ -8,5 +9,11 @@ module.exports = async (req, res) => {
     mode: 'cloud',
     storage: getStorageProvider(),
     lanAddresses: [],
+    limits: {
+      maxFileBytes: LIMITS.MAX_FILE_BYTES,
+      maxRoomBytes: LIMITS.MAX_ROOM_BYTES,
+      maxRoomFiles: LIMITS.MAX_ROOM_FILES,
+      maxBatchFiles: LIMITS.MAX_BATCH_FILES,
+    },
   });
 };

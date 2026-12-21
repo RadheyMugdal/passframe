@@ -1,8 +1,12 @@
 const { createRoom, getBaseUrl } = require('../_lib/store');
+const { LIMITS, checkRateLimit } = require('../_lib/limits');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+  if (!checkRateLimit(req, res, 'room_create', LIMITS.ROOM_CREATE_PER_HOUR, 60 * 60 * 1000)) {
+    return;
   }
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
