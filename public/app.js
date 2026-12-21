@@ -149,7 +149,8 @@
       if (!res.ok) return;
       state.networkInfo = await res.json();
       if (state.networkInfo.mode === 'cloud') {
-        networkLabel.textContent = 'Cloud · Live';
+        networkLabel.textContent =
+          state.networkInfo.storage === 'r2' ? 'Cloudflare R2' : 'Cloud · Live';
       } else {
         const host = new URL(state.networkInfo.baseUrl).hostname;
         networkLabel.textContent = host === 'localhost' ? 'Local Mode' : `Wi-Fi · ${host}`;
@@ -904,10 +905,28 @@
 
     state.uploading = true;
 
-    // Cloud mode (Vercel): upload directly from browser to Vercel Blob (bypasses 4.5 MB limit)
+    function putFileWithProgress(url, file, contentType, onProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', url);
+        xhr.setRequestHeader('Content-Type', contentType || 'application/octet-stream');
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable && onProgress) onProgress(e.loaded);
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else reject(new Error(`R2 upload failed (HTTP ${xhr.status})`));
+        };
+        xhr.onerror = () => reject(new Error('Network error uploading to R2 (check CORS policy)'));
+        xhr.send(file);
+      });
+    }
+
+    // Cloud mode (Vercel): upload directly to Cloudflare R2 (if configured) or Vercel Blob
     if (state.networkInfo?.mode === 'cloud') {
+      const useR2 = state.networkInfo?.storage === 'r2';
       try {
-        const { upload } = await import('https://esm.sh/@vercel/blob@3/client');
+        const blobMod = useR2 ? null : await import('https://esm.sh/@vercel/blob@3/client');
         const totalBytes = files.reduce((s, f) => s + (f.size || 0), 0) || 1;
         let completedBytes = 0;
         let savedCount = 0;
@@ -923,17 +942,49 @@
           if (text) text.textContent = `Sending ${i + 1} / ${files.length}: ${f.name || safeName}`;
 
           try {
-            const uniquePrefix = `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
-            const blob = await upload(`rooms/${state.room.code}/media/${uniquePrefix}-${safeName}`, f, {
-              access: 'public',
-              handleUploadUrl: `/api/rooms/${state.room.code}/upload`,
-              onUploadProgress: (evt) => {
-                const loaded = completedBytes + (evt.loaded || 0);
-                const pct = Math.min(99, Math.round((loaded / totalBytes) * 100));
+            let blobUrl = '';
+            let downloadUrl = '';
+            let storageKey = null;
+
+            if (useR2) {
+              const contentType = f.type || 'application/octet-stream';
+              const signRes = await fetch(`/api/rooms/${state.room.code}/r2-upload`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filename: f.name || safeName, contentType }),
+              });
+              if (!signRes.ok) {
+                const errBody = await signRes.json().catch(() => ({}));
+                throw new Error(errBody.error || 'Could not get R2 upload URL');
+              }
+              const signed = await signRes.json();
+              await putFileWithProgress(signed.uploadUrl, f, contentType, (loaded) => {
+                const pct = Math.min(99, Math.round(((completedBytes + loaded) / totalBytes) * 100));
                 if (fill) fill.style.width = `${pct}%`;
                 if (pctEl) pctEl.textContent = `${pct}%`;
-              },
-            });
+              });
+              blobUrl = signed.publicUrl;
+              downloadUrl = signed.publicUrl;
+              storageKey = signed.key;
+            } else {
+              const uniquePrefix = `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+              const blob = await blobMod.upload(
+                `rooms/${state.room.code}/media/${uniquePrefix}-${safeName}`,
+                f,
+                {
+                  access: 'public',
+                  handleUploadUrl: `/api/rooms/${state.room.code}/upload`,
+                  onUploadProgress: (evt) => {
+                    const loaded = completedBytes + (evt.loaded || 0);
+                    const pct = Math.min(99, Math.round((loaded / totalBytes) * 100));
+                    if (fill) fill.style.width = `${pct}%`;
+                    if (pctEl) pctEl.textContent = `${pct}%`;
+                  },
+                }
+              );
+              blobUrl = blob.url;
+              downloadUrl = blob.downloadUrl;
+            }
 
             completedBytes += f.size || 0;
 
@@ -945,12 +996,13 @@
                 files: [
                   {
                     originalName: f.name || safeName,
-                    mimeType: f.type || blob.contentType || 'application/octet-stream',
+                    mimeType: f.type || 'application/octet-stream',
                     size: f.size || 0,
                     width: dims[i]?.w || 0,
                     height: dims[i]?.h || 0,
-                    blobUrl: blob.url,
-                    downloadUrl: blob.downloadUrl,
+                    blobUrl,
+                    downloadUrl,
+                    storageKey,
                   },
                 ],
               }),
@@ -964,7 +1016,6 @@
             const data = await saveRes.json();
             savedCount += data.files.length;
 
-            // Update UI immediately after each file finishes
             if (state.isSenderMode) {
               state.senderSentItems.unshift(...data.files);
               const listWrap = document.getElementById('sender-sent-list');

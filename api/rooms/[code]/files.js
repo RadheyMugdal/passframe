@@ -52,8 +52,9 @@ module.exports = async (req, res) => {
         uploader,
         uploadedAt: Date.now(),
         blobUrl,
+        storageKey: item.storageKey || null,
         url: blobUrl,
-        downloadUrl: item.downloadUrl || `${blobUrl}${blobUrl.includes('?') ? '&' : '?'}download=1`,
+        downloadUrl: item.downloadUrl || blobUrl,
       };
       await saveFileMeta(code, record);
       created.push(record);

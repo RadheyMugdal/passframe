@@ -1,4 +1,4 @@
-const { getBaseUrl } = require('./_lib/store');
+const { getBaseUrl, getStorageProvider } = require('./_lib/store');
 
 module.exports = async (req, res) => {
   const baseUrl = getBaseUrl(req);
@@ -6,6 +6,7 @@ module.exports = async (req, res) => {
   res.status(200).json({
     baseUrl,
     mode: 'cloud',
+    storage: getStorageProvider(),
     lanAddresses: [],
   });
 };

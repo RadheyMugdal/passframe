@@ -1,6 +1,14 @@
 const crypto = require('crypto');
 const path = require('path');
 const { put, list, del } = require('@vercel/blob');
+const {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  ListObjectsV2Command,
+  DeleteObjectsCommand,
+} = require('@aws-sdk/client-s3');
+const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_REGEX = /^[A-Z2-9]{6}$/;
@@ -11,6 +19,39 @@ const EXPIRY_OPTIONS_MS = {
   '24h': 24 * 60 * 60 * 1000,
   '7d': 7 * 24 * 60 * 60 * 1000,
 };
+
+function isR2Enabled() {
+  return Boolean(
+    process.env.R2_ACCOUNT_ID &&
+      process.env.R2_ACCESS_KEY_ID &&
+      process.env.R2_SECRET_ACCESS_KEY &&
+      process.env.R2_BUCKET_NAME &&
+      process.env.R2_PUBLIC_URL
+  );
+}
+
+function getStorageProvider() {
+  return isR2Enabled() ? 'r2' : 'blob';
+}
+
+let _s3 = null;
+function getR2Client() {
+  if (!_s3) {
+    _s3 = new S3Client({
+      region: 'auto',
+      endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+      credentials: {
+        accessKeyId: process.env.R2_ACCESS_KEY_ID,
+        secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
+      },
+    });
+  }
+  return _s3;
+}
+
+function getR2PublicBase() {
+  return String(process.env.R2_PUBLIC_URL || '').replace(/\/+$/, '');
+}
 
 function generateRoomCode() {
   const bytes = crypto.randomBytes(6);
@@ -56,8 +97,67 @@ async function fetchJsonBlob(url) {
   return res.json();
 }
 
+async function r2GetJson(key) {
+  try {
+    const out = await getR2Client().send(
+      new GetObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: key })
+    );
+    const text = await out.Body.transformToString();
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+async function r2PutJson(key, data) {
+  await getR2Client().send(
+    new PutObjectCommand({
+      Bucket: process.env.R2_BUCKET_NAME,
+      Key: key,
+      Body: JSON.stringify(data),
+      ContentType: 'application/json',
+      CacheControl: 'no-store',
+    })
+  );
+}
+
+async function r2ListKeys(prefix) {
+  const out = await getR2Client().send(
+    new ListObjectsV2Command({
+      Bucket: process.env.R2_BUCKET_NAME,
+      Prefix: prefix,
+    })
+  );
+  return (out.Contents || []).map((obj) => obj.Key).filter(Boolean);
+}
+
+async function r2DeleteKeys(keys) {
+  if (!keys.length) return;
+  await getR2Client().send(
+    new DeleteObjectsCommand({
+      Bucket: process.env.R2_BUCKET_NAME,
+      Delete: { Objects: keys.map((Key) => ({ Key })) },
+    })
+  );
+}
+
+async function createPresignedUploadUrl(key, contentType) {
+  const cmd = new PutObjectCommand({
+    Bucket: process.env.R2_BUCKET_NAME,
+    Key: key,
+    ContentType: contentType || 'application/octet-stream',
+  });
+  const uploadUrl = await getSignedUrl(getR2Client(), cmd, { expiresIn: 900 });
+  const publicUrl = `${getR2PublicBase()}/${key}`;
+  return { uploadUrl, publicUrl, key };
+}
+
 async function roomExists(code) {
   if (!ROOM_CODE_REGEX.test(code)) return false;
+  if (isR2Enabled()) {
+    const room = await r2GetJson(`rooms/${code}/room.json`);
+    return Boolean(room && room.expiresAt > Date.now());
+  }
   const { blobs } = await list({ prefix: `rooms/${code}/room.json`, limit: 1 });
   if (blobs.length === 0) return false;
   const room = await fetchJsonBlob(blobs[0].url);
@@ -67,6 +167,34 @@ async function roomExists(code) {
 async function readRoom(code) {
   if (!ROOM_CODE_REGEX.test(code)) return null;
 
+  if (isR2Enabled()) {
+    const room = await r2GetJson(`rooms/${code}/room.json`);
+    if (!room) return null;
+    const keys = await r2ListKeys(`rooms/${code}/`);
+    if (room.expiresAt <= Date.now()) {
+      try {
+        await r2DeleteKeys(keys);
+      } catch {}
+      return null;
+    }
+    const metaKeys = keys.filter((k) => k.startsWith(`rooms/${code}/meta/`));
+    const filesRaw = await Promise.all(metaKeys.map((k) => r2GetJson(k)));
+    const files = filesRaw.filter(Boolean).sort((a, b) => (b.uploadedAt || 0) - (a.uploadedAt || 0));
+    return {
+      code: room.code,
+      mode: room.mode,
+      title: room.title,
+      createdAt: room.createdAt,
+      expiresAt: room.expiresAt,
+      expiryKey: room.expiryKey,
+      fileCount: files.length,
+      totalBytes: files.reduce((sum, f) => sum + (f.size || 0), 0),
+      contributors: Array.from(new Set(files.map((f) => f.uploader).filter(Boolean))),
+      liveCount: 1,
+      files,
+    };
+  }
+
   const { blobs } = await list({ prefix: `rooms/${code}/` });
   const roomBlob = blobs.find((b) => b.pathname === `rooms/${code}/room.json`);
   if (!roomBlob) return null;
@@ -75,7 +203,6 @@ async function readRoom(code) {
   if (!room) return null;
 
   if (room.expiresAt <= Date.now()) {
-    // Best-effort cleanup of expired room blobs
     try {
       await del(blobs.map((b) => b.url));
     } catch {}
@@ -88,9 +215,6 @@ async function readRoom(code) {
     .filter(Boolean)
     .sort((a, b) => (b.uploadedAt || 0) - (a.uploadedAt || 0));
 
-  const totalBytes = files.reduce((sum, f) => sum + (f.size || 0), 0);
-  const contributors = Array.from(new Set(files.map((f) => f.uploader).filter(Boolean)));
-
   return {
     code: room.code,
     mode: room.mode,
@@ -99,8 +223,8 @@ async function readRoom(code) {
     expiresAt: room.expiresAt,
     expiryKey: room.expiryKey,
     fileCount: files.length,
-    totalBytes,
-    contributors,
+    totalBytes: files.reduce((sum, f) => sum + (f.size || 0), 0),
+    contributors: Array.from(new Set(files.map((f) => f.uploader).filter(Boolean))),
     liveCount: 1,
     files,
   };
@@ -113,8 +237,8 @@ async function createRoom({ mode, title, expiry }) {
 
   let code = generateRoomCode();
   for (let i = 0; i < 6; i++) {
-    const existing = await list({ prefix: `rooms/${code}/room.json`, limit: 1 });
-    if (existing.blobs.length === 0) break;
+    const exists = await roomExists(code);
+    if (!exists) break;
     code = generateRoomCode();
   }
 
@@ -128,12 +252,16 @@ async function createRoom({ mode, title, expiry }) {
     expiryKey,
   };
 
-  await put(`rooms/${code}/room.json`, JSON.stringify(room), {
-    access: 'public',
-    contentType: 'application/json',
-    addRandomSuffix: false,
-    cacheControlMaxAge: 0,
-  });
+  if (isR2Enabled()) {
+    await r2PutJson(`rooms/${code}/room.json`, room);
+  } else {
+    await put(`rooms/${code}/room.json`, JSON.stringify(room), {
+      access: 'public',
+      contentType: 'application/json',
+      addRandomSuffix: false,
+      cacheControlMaxAge: 0,
+    });
+  }
 
   return {
     ...room,
@@ -146,6 +274,10 @@ async function createRoom({ mode, title, expiry }) {
 }
 
 async function saveFileMeta(code, record) {
+  if (isR2Enabled()) {
+    await r2PutJson(`rooms/${code}/meta/${record.id}.json`, record);
+    return;
+  }
   await put(`rooms/${code}/meta/${record.id}.json`, JSON.stringify(record), {
     access: 'public',
     contentType: 'application/json',
@@ -155,6 +287,16 @@ async function saveFileMeta(code, record) {
 }
 
 async function deleteFileById(code, fileId) {
+  if (isR2Enabled()) {
+    const metaKey = `rooms/${code}/meta/${fileId}.json`;
+    const meta = await r2GetJson(metaKey);
+    if (!meta) return false;
+    const toDelete = [metaKey];
+    if (meta.storageKey) toDelete.push(meta.storageKey);
+    await r2DeleteKeys(toDelete);
+    return true;
+  }
+
   const { blobs } = await list({ prefix: `rooms/${code}/` });
   const metaBlob = blobs.find((b) => b.pathname === `rooms/${code}/meta/${fileId}.json`);
   if (!metaBlob) return false;
@@ -168,6 +310,12 @@ async function deleteFileById(code, fileId) {
 }
 
 async function deleteRoom(code) {
+  if (isR2Enabled()) {
+    const keys = await r2ListKeys(`rooms/${code}/`);
+    if (keys.length === 0) return false;
+    await r2DeleteKeys(keys);
+    return true;
+  }
   const { blobs } = await list({ prefix: `rooms/${code}/` });
   if (blobs.length === 0) return false;
   await del(blobs.map((b) => b.url));
@@ -176,9 +324,12 @@ async function deleteRoom(code) {
 
 module.exports = {
   ROOM_CODE_REGEX,
+  isR2Enabled,
+  getStorageProvider,
   getBaseUrl,
   sanitizeFilename,
   inferKind,
+  createPresignedUploadUrl,
   roomExists,
   readRoom,
   createRoom,
