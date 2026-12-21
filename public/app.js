@@ -1,7 +1,6 @@
 (() => {
   const appEl = document.getElementById('app');
   const fileInput = document.getElementById('global-file-input');
-  const networkLabel = document.getElementById('network-label');
   const toastStack = document.getElementById('toast-stack');
   const selectionBar = document.getElementById('selection-bar');
   const selCountEl = document.getElementById('sel-count');
@@ -168,12 +167,6 @@
       const res = await fetch('/api/network');
       if (!res.ok) return;
       state.networkInfo = await res.json();
-      networkLabel.textContent =
-        state.networkInfo.mode === 'cloud'
-          ? state.networkInfo.storage === 'r2'
-            ? 'Cloudflare R2'
-            : 'Cloud · Live'
-          : `Wi-Fi · ${new URL(state.networkInfo.baseUrl).hostname}`;
     } catch {}
   }
 
