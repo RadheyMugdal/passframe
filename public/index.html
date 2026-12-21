@@ -4,14 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Passframe — Share Full-Quality Photos &amp; Videos Across Any Phone</title>
-    <meta name="description" content="One QR code. Every phone. Zero compression. Share original-resolution photos and videos across iPhone, Android, Mac, and Windows — no app install, no phone number, no WhatsApp." />
+    <meta name="description" content="One QR code. Every phone. Zero compression. Share original-resolution photos, videos, PDFs, and notes across iPhone, Android, Mac, and Windows — no app install, no phone number, no WhatsApp." />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Passframe — AirDrop for Everyone. WhatsApp-Free." />
-    <meta property="og:description" content="Share full-quality photos and videos across any device with one QR code. No app installs, no phone numbers, no compression." />
+    <meta property="og:description" content="Share full-quality photos, videos, docs, and notes across any device with one QR code. No app installs, no phone numbers, no compression." />
     <meta property="og:url" content="https://passframe-six.vercel.app/" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Passframe — Share Photos Across Any Phone. No Number Needed." />
-    <meta name="twitter:description" content="One QR code for iPhone, Android, Mac &amp; Windows. Untouched original quality, auto-expiring links, zero sign-up." />
+    <meta name="twitter:title" content="Passframe — Share Across Any Phone. No Number Needed." />
+    <meta name="twitter:description" content="One QR code for iPhone, Android, Mac &amp; Windows. Untouched original quality, PIN lock, auto-expiring links, zero sign-up." />
     <meta name="theme-color" content="#141413" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -26,7 +26,7 @@
   <body>
     <div class="paper-grain" aria-hidden="true"></div>
 
-    <header class="topbar" id="topbar">
+    <header class="topbar no-print" id="topbar">
       <a class="brand" href="/" id="brand-link">
         <svg class="brand-mark" viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
           <rect width="32" height="32" rx="7" fill="#141413" />
@@ -34,34 +34,41 @@
           <circle cx="16" cy="16" r="3.6" fill="#E84A27" />
         </svg>
         <span class="brand-name">Passframe</span>
-        <span class="brand-tag">ORIGINAL · NO APP</span>
+        <span class="brand-tag">ORIGINAL · NO NUMBER</span>
       </a>
 
       <nav class="topbar-actions" id="topbar-actions">
-        <span class="network-pill" id="network-pill" title="Ready for local QR scanning">
+        <span class="network-pill" id="network-pill" title="Storage status">
           <span class="dot"></span>
-          <span id="network-label">LAN Ready</span>
+          <span id="network-label">Loading</span>
         </span>
       </nav>
     </header>
 
     <main id="app" class="app-root"></main>
 
-    <!-- Hidden file input shared by upload zones -->
+    <!-- Hidden file input supporting photos, videos & safe documents -->
     <input
       type="file"
       id="global-file-input"
       multiple
-      accept="image/*,video/*"
+      accept="image/*,video/*,application/pdf,text/plain,audio/*,.doc,.docx,.csv,.rtf,.pptx,.xlsx"
       hidden
     />
 
-    <!-- Modals -->
-    <div class="modal-backdrop" id="trip-modal" hidden>
+    <!-- Floating Multi-Select Bar -->
+    <div class="selection-bar no-print" id="selection-bar" hidden>
+      <span class="sel-count" id="sel-count">0 selected</span>
+      <button class="btn btn-primary btn-sm" type="button" id="sel-download-btn">Download Selected ZIP</button>
+      <button class="btn btn-ghost btn-sm" type="button" id="sel-clear-btn">Clear</button>
+    </div>
+
+    <!-- Create Trip Roll Modal -->
+    <div class="modal-backdrop no-print" id="trip-modal" hidden>
       <div class="modal-card">
         <div class="modal-head">
           <div>
-            <p class="eyebrow">NEW GROUP ALBUM</p>
+            <p class="eyebrow">NEW SHARED ROLL</p>
             <h2 class="modal-title">Create a Trip Roll</h2>
           </div>
           <button class="icon-btn" type="button" data-close-modal="trip-modal" aria-label="Close">×</button>
@@ -73,7 +80,7 @@
               type="text"
               id="trip-title-input"
               class="text-input"
-              placeholder="e.g. Goa Weekend, Kyoto Autumn, Mom's 60th"
+              placeholder="e.g. Goa Weekend, Wedding Photos, Print Docs"
               maxlength="80"
               required
               autocomplete="off"
@@ -81,25 +88,41 @@
           </label>
 
           <label class="field">
-            <span class="field-label">Auto-expire &amp; delete originals after</span>
-            <div class="segmented" id="expiry-segmented" role="radiogroup">
+            <span class="field-label">Auto-expire &amp; delete after</span>
+            <div class="segmented segmented-4" id="expiry-segmented" role="radiogroup">
+              <button type="button" class="seg-btn" data-expiry="15m">15 min</button>
               <button type="button" class="seg-btn" data-expiry="6h">6 hours</button>
               <button type="button" class="seg-btn active" data-expiry="24h">24 hours</button>
               <button type="button" class="seg-btn" data-expiry="7d">7 days</button>
             </div>
           </label>
 
-          <label class="field">
-            <span class="field-label">Your name (optional)</span>
-            <input
-              type="text"
-              id="trip-name-input"
-              class="text-input"
-              placeholder="e.g. Radhey"
-              maxlength="32"
-              autocomplete="off"
-            />
-          </label>
+          <div class="field-row">
+            <label class="field" style="flex:1">
+              <span class="field-label">Your name (optional)</span>
+              <input
+                type="text"
+                id="trip-name-input"
+                class="text-input"
+                placeholder="e.g. Radhey"
+                maxlength="32"
+                autocomplete="off"
+              />
+            </label>
+            <label class="field" style="width:140px">
+              <span class="field-label">4-digit PIN (opt.)</span>
+              <input
+                type="text"
+                id="trip-pin-input"
+                class="text-input mono-pin-input"
+                placeholder="1234"
+                maxlength="4"
+                inputmode="numeric"
+                pattern="\d{4}"
+                autocomplete="off"
+              />
+            </label>
+          </div>
 
           <div class="modal-foot">
             <button type="button" class="btn btn-ghost" data-close-modal="trip-modal">Cancel</button>
@@ -109,36 +132,49 @@
       </div>
     </div>
 
+    <!-- Printable QR Card Modal -->
     <div class="modal-backdrop" id="qr-modal" hidden>
       <div class="modal-card modal-qr">
-        <div class="modal-head">
+        <div class="modal-head no-print">
           <div>
-            <p class="eyebrow">SCAN TO JOIN</p>
-            <h2 class="modal-title" id="qr-modal-title">Share QR Code</h2>
+            <p class="eyebrow">SHARE OR PRINT</p>
+            <h2 class="modal-title">QR Table Card</h2>
           </div>
           <button class="icon-btn" type="button" data-close-modal="qr-modal" aria-label="Close">×</button>
         </div>
-        <div class="qr-frame qr-frame-lg">
-          <span class="reticle tl"></span><span class="reticle tr"></span>
-          <span class="reticle bl"></span><span class="reticle br"></span>
-          <img id="qr-modal-img" alt="Room QR Code" />
+
+        <div class="print-card" id="print-card">
+          <div class="print-card-brand">PASSFRAME · ORIGINAL QUALITY</div>
+          <h3 class="print-card-title" id="qr-modal-title">Share QR Code</h3>
+          <p class="print-card-sub">Scan with your phone camera — no app, no phone number needed.</p>
+          <div class="qr-frame qr-frame-lg">
+            <span class="reticle tl"></span><span class="reticle tr"></span>
+            <span class="reticle bl"></span><span class="reticle br"></span>
+            <img id="qr-modal-img" alt="Room QR Code" />
+          </div>
+          <p class="mono-code-lg" id="qr-modal-code">------</p>
+          <p class="print-card-pin" id="qr-modal-pin" hidden>PIN PROTECTED</p>
+          <p class="qr-hint" id="qr-modal-url"></p>
+          <p class="print-card-foot">Powered by Passframe · passframe-six.vercel.app</p>
         </div>
-        <p class="mono-code-lg" id="qr-modal-code">------</p>
-        <p class="qr-hint" id="qr-modal-url"></p>
-        <div class="modal-qr-actions">
-          <button class="btn btn-primary" type="button" id="qr-modal-copy">Copy Link</button>
-          <a class="btn btn-ghost" id="qr-modal-open-tab" target="_blank" rel="noopener">Open in New Tab ↗</a>
+
+        <div class="modal-qr-actions no-print">
+          <button class="btn btn-primary btn-sm" type="button" id="qr-modal-copy">Copy Link</button>
+          <button class="btn btn-dark btn-sm" type="button" id="qr-modal-print">Print / Save PDF</button>
+          <a class="btn btn-ghost btn-sm" id="qr-modal-open-tab" target="_blank" rel="noopener">Open ↗</a>
         </div>
       </div>
     </div>
 
-    <div class="lightbox" id="lightbox" hidden>
+    <!-- Lightbox -->
+    <div class="lightbox no-print" id="lightbox" hidden>
       <div class="lightbox-top">
         <div class="lightbox-meta">
           <span class="mono-badge" id="lb-index">01 / 01</span>
           <span class="lb-filename" id="lb-filename">photo.jpg</span>
         </div>
         <div class="lightbox-actions">
+          <button class="btn btn-ghost-dark btn-sm" type="button" id="lb-jpg-btn" hidden>Save as JPG</button>
           <a class="btn btn-light btn-sm" id="lb-download" download>Download Original</a>
           <button class="btn btn-danger-outline btn-sm" type="button" id="lb-delete">Delete</button>
           <button class="icon-btn icon-btn-dark" type="button" id="lb-close" aria-label="Close">×</button>
@@ -155,7 +191,7 @@
       </div>
     </div>
 
-    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+    <div class="toast-stack no-print" id="toast-stack" aria-live="polite"></div>
 
     <script src="/app.js"></script>
   </body>

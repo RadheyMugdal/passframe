@@ -1,6 +1,14 @@
 const path = require('path');
 const { Readable } = require('stream');
-const { ROOM_CODE_REGEX, isTrustedMediaUrl, readRoom } = require('../../_lib/store');
+const {
+  ROOM_CODE_REGEX,
+  UUID_REGEX,
+  isTrustedMediaUrl,
+  readRoomMeta,
+  readRoom,
+  getRequestPin,
+  verifyRoomPin,
+} = require('../../_lib/store');
 const { LIMITS, checkRateLimit } = require('../../_lib/limits');
 
 module.exports = async (req, res) => {
@@ -13,15 +21,37 @@ module.exports = async (req, res) => {
   }
 
   try {
+    const meta = await readRoomMeta(code);
+    if (!meta) {
+      return res.status(404).json({ error: 'This link has expired or does not exist.' });
+    }
+    if (!verifyRoomPin(meta, getRequestPin(req))) {
+      return res.status(401).json({ error: 'PIN required.' });
+    }
+
     const { ZipArchive } = await import('archiver');
     const room = await readRoom(code);
     if (!room || room.files.length === 0) {
       return res.status(404).json({ error: 'No files to download' });
     }
 
+    // Optional subset selection (?ids=uuid1,uuid2)
+    const rawIds = req.query.ids ? String(req.query.ids).split(',') : null;
+    let selectedFiles = room.files;
+    if (rawIds && rawIds.length > 0) {
+      const idSet = new Set(rawIds.map((s) => s.trim()).filter((id) => UUID_REGEX.test(id)));
+      if (idSet.size > 0) {
+        selectedFiles = room.files.filter((f) => idSet.has(f.id));
+      }
+    }
+    if (selectedFiles.length === 0) {
+      return res.status(404).json({ error: 'No matching files selected' });
+    }
+
     const safeTitle = room.title.replace(/[^a-zA-Z0-9-_]+/g, '-').replace(/^-+|-+$/g, '') || code;
+    const suffix = selectedFiles.length < room.files.length ? `-selected-${selectedFiles.length}` : '';
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="passframe-${safeTitle}.zip"`);
+    res.setHeader('Content-Disposition', `attachment; filename="passframe-${safeTitle}${suffix}.zip"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
 
     const archive = new ZipArchive({ store: true });
@@ -33,8 +63,7 @@ module.exports = async (req, res) => {
     archive.pipe(res);
 
     const usedNames = new Map();
-    for (const record of room.files) {
-      // Strict host allowlist prevents SSRF
+    for (const record of selectedFiles) {
       if (!record.url || !isTrustedMediaUrl(record.url)) continue;
       const upstream = await fetch(record.url);
       if (!upstream.ok || !upstream.body) continue;

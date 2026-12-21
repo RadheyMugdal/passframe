@@ -14,8 +14,10 @@ const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_REGEX = /^[A-Z2-9]{6}$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PIN_REGEX = /^\d{4}$/;
 
 const EXPIRY_OPTIONS_MS = {
+  '15m': 15 * 60 * 1000,
   '1h': 1 * 60 * 60 * 1000,
   '6h': 6 * 60 * 60 * 1000,
   '24h': 24 * 60 * 60 * 1000,
@@ -53,6 +55,26 @@ function getR2Client() {
 
 function getR2PublicBase() {
   return String(process.env.R2_PUBLIC_URL || '').replace(/\/+$/, '');
+}
+
+function hashPin(pin, salt) {
+  return crypto.createHash('sha256').update(`${salt}:${pin}`).digest('hex');
+}
+
+function getRequestPin(req) {
+  const header = req.headers['x-room-pin'];
+  if (typeof header === 'string' && header.trim()) return header.trim();
+  if (req.query?.pin) return String(req.query.pin).trim();
+  return '';
+}
+
+function verifyRoomPin(room, suppliedPin) {
+  if (!room || !room.pinHash || !room.pinSalt) return true;
+  if (!PIN_REGEX.test(String(suppliedPin || ''))) return false;
+  const candidate = Buffer.from(hashPin(String(suppliedPin), room.pinSalt), 'hex');
+  const expected = Buffer.from(room.pinHash, 'hex');
+  if (candidate.length !== expected.length) return false;
+  return crypto.timingSafeEqual(candidate, expected);
 }
 
 function isTrustedMediaUrl(rawUrl) {
@@ -174,8 +196,6 @@ async function r2DeleteKeys(keys) {
   );
 }
 
-// Cryptographically binds BOTH ContentType AND exact ContentLength into the S3 signature
-// so Cloudflare R2 itself rejects mismatched/oversized uploads with 403 SignatureDoesNotMatch.
 async function createPresignedUploadUrl(key, contentType, contentLength) {
   const params = {
     Bucket: process.env.R2_BUCKET_NAME,
@@ -194,16 +214,23 @@ async function createPresignedUploadUrl(key, contentType, contentLength) {
   return { uploadUrl, publicUrl, key };
 }
 
-async function roomExists(code) {
-  if (!ROOM_CODE_REGEX.test(code)) return false;
+async function readRoomMeta(code) {
+  if (!ROOM_CODE_REGEX.test(code)) return null;
   if (isR2Enabled()) {
     const room = await r2GetJson(`rooms/${code}/room.json`);
-    return Boolean(room && room.expiresAt > Date.now());
+    if (!room) return null;
+    if (room.expiresAt <= Date.now()) return null;
+    return room;
   }
   const { blobs } = await list({ prefix: `rooms/${code}/room.json`, limit: 1 });
-  if (blobs.length === 0) return false;
+  if (blobs.length === 0) return null;
   const room = await fetchJsonBlob(blobs[0].url);
-  return Boolean(room && room.expiresAt > Date.now());
+  if (!room || room.expiresAt <= Date.now()) return null;
+  return room;
+}
+
+async function roomExists(code) {
+  return Boolean(await readRoomMeta(code));
 }
 
 async function readRoom(code) {
@@ -220,8 +247,13 @@ async function readRoom(code) {
       return null;
     }
     const metaKeys = keys.filter((k) => k.startsWith(`rooms/${code}/meta/`));
-    const filesRaw = await Promise.all(metaKeys.map((k) => r2GetJson(k)));
+    const noteKeys = keys.filter((k) => k.startsWith(`rooms/${code}/notes/`));
+    const [filesRaw, notesRaw] = await Promise.all([
+      Promise.all(metaKeys.map((k) => r2GetJson(k))),
+      Promise.all(noteKeys.map((k) => r2GetJson(k))),
+    ]);
     const files = filesRaw.filter(Boolean).sort((a, b) => (b.uploadedAt || 0) - (a.uploadedAt || 0));
+    const notes = notesRaw.filter(Boolean).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     return {
       code: room.code,
       mode: room.mode,
@@ -229,11 +261,14 @@ async function readRoom(code) {
       createdAt: room.createdAt,
       expiresAt: room.expiresAt,
       expiryKey: room.expiryKey,
+      hasPin: Boolean(room.pinHash),
       fileCount: files.length,
+      noteCount: notes.length,
       totalBytes: files.reduce((sum, f) => sum + (f.size || 0), 0),
       contributors: Array.from(new Set(files.map((f) => f.uploader).filter(Boolean))),
       liveCount: 1,
       files,
+      notes,
     };
   }
 
@@ -252,10 +287,13 @@ async function readRoom(code) {
   }
 
   const metaBlobs = blobs.filter((b) => b.pathname.startsWith(`rooms/${code}/meta/`));
-  const filesRaw = await Promise.all(metaBlobs.map((b) => fetchJsonBlob(b.url)));
-  const files = filesRaw
-    .filter(Boolean)
-    .sort((a, b) => (b.uploadedAt || 0) - (a.uploadedAt || 0));
+  const noteBlobs = blobs.filter((b) => b.pathname.startsWith(`rooms/${code}/notes/`));
+  const [filesRaw, notesRaw] = await Promise.all([
+    Promise.all(metaBlobs.map((b) => fetchJsonBlob(b.url))),
+    Promise.all(noteBlobs.map((b) => fetchJsonBlob(b.url))),
+  ]);
+  const files = filesRaw.filter(Boolean).sort((a, b) => (b.uploadedAt || 0) - (a.uploadedAt || 0));
+  const notes = notesRaw.filter(Boolean).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
   return {
     code: room.code,
@@ -264,23 +302,28 @@ async function readRoom(code) {
     createdAt: room.createdAt,
     expiresAt: room.expiresAt,
     expiryKey: room.expiryKey,
+    hasPin: Boolean(room.pinHash),
     fileCount: files.length,
+    noteCount: notes.length,
     totalBytes: files.reduce((sum, f) => sum + (f.size || 0), 0),
     contributors: Array.from(new Set(files.map((f) => f.uploader).filter(Boolean))),
     liveCount: 1,
     files,
+    notes,
   };
 }
 
-async function createRoom({ mode, title, expiry }) {
-  const safeMode = mode === 'trip' ? 'trip' : 'drop';
-  const safeTitle = String(title || '').trim().slice(0, 80) || (safeMode === 'drop' ? 'Quick Drop' : 'Untitled Trip Roll');
-  const expiryKey = expiry && EXPIRY_OPTIONS_MS[expiry] ? expiry : safeMode === 'drop' ? '1h' : '24h';
+async function createRoom({ mode, title, expiry, pin }) {
+  const safeMode = mode === 'trip' ? 'trip' : mode === 'quick' ? 'quick' : 'drop';
+  const defaultTitle =
+    safeMode === 'trip' ? 'Untitled Trip Roll' : safeMode === 'quick' ? 'Quick Drop' : 'Quick Drop';
+  const safeTitle = String(title || '').trim().slice(0, 80) || defaultTitle;
+  const defaultExpiry = safeMode === 'trip' ? '24h' : safeMode === 'quick' ? '15m' : '1h';
+  const expiryKey = expiry && EXPIRY_OPTIONS_MS[expiry] ? expiry : defaultExpiry;
 
   let code = generateRoomCode();
   for (let i = 0; i < 6; i++) {
-    const exists = await roomExists(code);
-    if (!exists) break;
+    if (!(await roomExists(code))) break;
     code = generateRoomCode();
   }
 
@@ -294,6 +337,12 @@ async function createRoom({ mode, title, expiry }) {
     expiryKey,
   };
 
+  if (PIN_REGEX.test(String(pin || ''))) {
+    const salt = crypto.randomBytes(12).toString('hex');
+    room.pinSalt = salt;
+    room.pinHash = hashPin(String(pin), salt);
+  }
+
   if (isR2Enabled()) {
     await r2PutJson(`rooms/${code}/room.json`, room);
   } else {
@@ -306,12 +355,20 @@ async function createRoom({ mode, title, expiry }) {
   }
 
   return {
-    ...room,
+    code: room.code,
+    mode: room.mode,
+    title: room.title,
+    createdAt: room.createdAt,
+    expiresAt: room.expiresAt,
+    expiryKey: room.expiryKey,
+    hasPin: Boolean(room.pinHash),
     fileCount: 0,
+    noteCount: 0,
     totalBytes: 0,
     contributors: [],
     liveCount: 1,
     files: [],
+    notes: [],
   };
 }
 
@@ -328,6 +385,19 @@ async function saveFileMeta(code, record) {
   });
 }
 
+async function saveNote(code, note) {
+  if (isR2Enabled()) {
+    await r2PutJson(`rooms/${code}/notes/${note.id}.json`, note);
+    return;
+  }
+  await put(`rooms/${code}/notes/${note.id}.json`, JSON.stringify(note), {
+    access: 'public',
+    contentType: 'application/json',
+    addRandomSuffix: false,
+    cacheControlMaxAge: 0,
+  });
+}
+
 async function deleteFileById(code, fileId) {
   if (!ROOM_CODE_REGEX.test(code) || !UUID_REGEX.test(fileId)) return false;
 
@@ -336,7 +406,6 @@ async function deleteFileById(code, fileId) {
     const meta = await r2GetJson(metaKey);
     if (!meta) return false;
     const toDelete = [metaKey];
-    // Strict prefix guard prevents cross-room object deletion
     if (meta.storageKey && String(meta.storageKey).startsWith(`rooms/${code}/media/`)) {
       toDelete.push(meta.storageKey);
     }
@@ -373,18 +442,23 @@ async function deleteRoom(code) {
 module.exports = {
   ROOM_CODE_REGEX,
   UUID_REGEX,
+  PIN_REGEX,
   isR2Enabled,
   getStorageProvider,
+  getRequestPin,
+  verifyRoomPin,
   isTrustedMediaUrl,
   getBaseUrl,
   sanitizeFilename,
   inferKind,
   r2HeadObject,
   createPresignedUploadUrl,
+  readRoomMeta,
   roomExists,
   readRoom,
   createRoom,
   saveFileMeta,
+  saveNote,
   deleteFileById,
   deleteRoom,
 };

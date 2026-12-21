@@ -1,4 +1,4 @@
-const { createRoom, getBaseUrl } = require('../_lib/store');
+const { createRoom, getBaseUrl, PIN_REGEX } = require('../_lib/store');
 const { LIMITS, checkRateLimit } = require('../_lib/limits');
 
 module.exports = async (req, res) => {
@@ -10,13 +10,19 @@ module.exports = async (req, res) => {
   }
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+    const pin = body.pin ? String(body.pin).trim() : '';
+    if (pin && !PIN_REGEX.test(pin)) {
+      return res.status(400).json({ error: 'PIN must be exactly 4 digits.' });
+    }
     const room = await createRoom({
       mode: body.mode,
       title: body.title,
       expiry: body.expiry,
+      pin,
     });
     const baseUrl = getBaseUrl(req);
-    const sharePath = room.mode === 'drop' ? `/drop/${room.code}` : `/trip/${room.code}`;
+    const sharePath = room.mode === 'trip' ? `/trip/${room.code}` : `/drop/${room.code}`;
+    res.setHeader('Cache-Control', 'no-store');
     res.status(201).json({
       room,
       sharePath,

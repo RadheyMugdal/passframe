@@ -1,5 +1,11 @@
 const { handleUpload } = require('@vercel/blob/client');
-const { ROOM_CODE_REGEX, readRoom } = require('../../_lib/store');
+const {
+  ROOM_CODE_REGEX,
+  readRoomMeta,
+  readRoom,
+  getRequestPin,
+  verifyRoomPin,
+} = require('../../_lib/store');
 const { LIMITS, checkRateLimit } = require('../../_lib/limits');
 
 module.exports = async (req, res) => {
@@ -15,6 +21,14 @@ module.exports = async (req, res) => {
     return res.status(400).json({ error: 'Invalid room code' });
   }
 
+  const meta = await readRoomMeta(code);
+  if (!meta) {
+    return res.status(404).json({ error: 'This link has expired or does not exist.' });
+  }
+  if (!verifyRoomPin(meta, getRequestPin(req))) {
+    return res.status(401).json({ error: 'PIN required.' });
+  }
+
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
 
   try {
@@ -26,9 +40,7 @@ module.exports = async (req, res) => {
           throw new Error('Invalid upload destination');
         }
         const room = await readRoom(code);
-        if (!room) {
-          throw new Error('This link has expired or does not exist.');
-        }
+        if (!room) throw new Error('This link has expired or does not exist.');
         if (room.fileCount >= LIMITS.MAX_ROOM_FILES) {
           throw new Error(`This room reached the maximum of ${LIMITS.MAX_ROOM_FILES} files.`);
         }
@@ -41,7 +53,7 @@ module.exports = async (req, res) => {
           addRandomSuffix: true,
           allowOverwrite: false,
           maximumSizeInBytes: LIMITS.MAX_FILE_BYTES,
-          allowedContentTypes: ['image/*', 'video/*'],
+          allowedContentTypes: ['image/*', 'video/*', 'application/pdf', 'text/plain', 'audio/*'],
           tokenPayload: JSON.stringify({ code }),
         };
       },

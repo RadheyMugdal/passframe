@@ -2,9 +2,12 @@ const path = require('path');
 const {
   ROOM_CODE_REGEX,
   isR2Enabled,
+  readRoomMeta,
   readRoom,
   sanitizeFilename,
   createPresignedUploadUrl,
+  getRequestPin,
+  verifyRoomPin,
 } = require('../../_lib/store');
 const { LIMITS, checkRateLimit, isAllowedMediaType } = require('../../_lib/limits');
 
@@ -25,6 +28,14 @@ module.exports = async (req, res) => {
   }
 
   try {
+    const meta = await readRoomMeta(code);
+    if (!meta) {
+      return res.status(404).json({ error: 'This link has expired or does not exist.' });
+    }
+    if (!verifyRoomPin(meta, getRequestPin(req))) {
+      return res.status(401).json({ error: 'PIN required.' });
+    }
+
     const room = await readRoom(code);
     if (!room) {
       return res.status(404).json({ error: 'This link has expired or does not exist.' });
@@ -37,7 +48,7 @@ module.exports = async (req, res) => {
     const fileSize = Number(body.size);
 
     if (!isAllowedMediaType(contentType, ext)) {
-      return res.status(415).json({ error: 'Only photos and videos are allowed.' });
+      return res.status(415).json({ error: 'File type not allowed. Supported: photos, videos, PDF, docs, audio.' });
     }
     if (!Number.isFinite(fileSize) || fileSize <= 0) {
       return res.status(400).json({ error: 'Valid positive file size is required.' });

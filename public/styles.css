@@ -1383,3 +1383,284 @@ input {
     flex: 1;
   }
 }
+
+
+/* --------------------------------------------------------------------------
+   v2 Features: Selection, Hearts, Notes, PIN, Save JPG, Printable QR Card
+   -------------------------------------------------------------------------- */
+.field-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.mono-pin-input {
+  font-family: var(--font-mono);
+  letter-spacing: 0.25em;
+  text-align: center;
+  font-weight: 600;
+}
+
+.segmented-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.btn-ghost-dark {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.24);
+}
+.btn-ghost-dark:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.btn-danger {
+  background: transparent;
+  color: var(--accent);
+  border-color: rgba(232, 74, 39, 0.35);
+}
+.btn-danger:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+.frame-card {
+  position: relative;
+}
+.frame-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(232, 74, 39, 0.35);
+}
+.frame-controls {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+.frame-check,
+.frame-heart {
+  pointer-events: auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: rgba(20, 20, 19, 0.68);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9rem;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+.frame-check:hover,
+.frame-heart:hover {
+  transform: scale(1.08);
+}
+.frame-check.checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.frame-heart.liked {
+  background: #fff;
+  color: var(--accent);
+  border-color: #fff;
+}
+
+.selection-bar {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 150;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px 10px 20px;
+  border-radius: 99px;
+  background: var(--dark);
+  color: var(--surface);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
+  animation: fadeUp 0.22s ease both;
+}
+.selection-bar[hidden] {
+  display: none;
+}
+.sel-count {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.notes-panel {
+  margin-bottom: 22px;
+  padding: 16px 20px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.notes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.notes-head strong {
+  font-size: 0.92rem;
+}
+.note-form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.note-input {
+  flex: 1;
+  min-width: 180px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--rule-strong);
+  background: #fff;
+  font-size: 0.88rem;
+  color: var(--ink);
+  outline: none;
+}
+.note-input:focus {
+  border-color: var(--accent);
+}
+.note-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.note-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--rule);
+}
+.note-text {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+}
+.note-meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.print-card {
+  padding: 24px 20px;
+  margin-bottom: 16px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: #fffdf8;
+  text-align: center;
+}
+.print-card-brand {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: var(--accent);
+}
+.print-card-title {
+  margin: 6px 0 4px;
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 400;
+  line-height: 1.05;
+}
+.print-card-sub {
+  margin: 0 0 16px;
+  font-size: 0.86rem;
+  color: var(--ink-soft);
+}
+.print-card-pin {
+  margin: 4px 0 8px;
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 99px;
+  background: var(--bg-deep);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.print-card-foot {
+  margin: 12px 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+}
+
+.pin-gate {
+  max-width: 380px;
+  margin: 48px auto;
+  padding: 32px 26px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  box-shadow: var(--shadow-md);
+  text-align: center;
+}
+.pin-gate h1 {
+  margin: 6px 0 8px;
+  font-family: var(--font-display);
+  font-size: 2.2rem;
+  font-weight: 400;
+}
+.pin-gate p {
+  margin: 0 0 20px;
+  font-size: 0.92rem;
+  color: var(--ink-soft);
+}
+.pin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media print {
+  body {
+    background: #fff;
+  }
+  .no-print,
+  .paper-grain,
+  .app-root {
+    display: none !important;
+  }
+  .modal-backdrop {
+    position: static !important;
+    background: #fff !important;
+    padding: 0 !important;
+  }
+  .modal-card {
+    box-shadow: none !important;
+    border: none !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+  .print-card {
+    border: 2px solid #141413 !important;
+    max-width: 440px;
+    margin: 40px auto !important;
+    padding: 40px 32px !important;
+  }
+}

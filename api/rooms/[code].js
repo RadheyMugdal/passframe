@@ -1,4 +1,12 @@
-const { ROOM_CODE_REGEX, readRoom, deleteRoom, getBaseUrl } = require('../_lib/store');
+const {
+  ROOM_CODE_REGEX,
+  readRoomMeta,
+  readRoom,
+  deleteRoom,
+  getBaseUrl,
+  getRequestPin,
+  verifyRoomPin,
+} = require('../_lib/store');
 
 module.exports = async (req, res) => {
   const code = String(req.query.code || '').toUpperCase();
@@ -8,23 +16,40 @@ module.exports = async (req, res) => {
 
   res.setHeader('Cache-Control', 'no-store');
 
-  if (req.method === 'DELETE') {
-    const ok = await deleteRoom(code);
-    if (!ok) return res.status(404).json({ error: 'Room not found' });
-    return res.status(200).json({ ok: true });
-  }
-
-  if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Method not allowed' });
-  }
-
   try {
+    const meta = await readRoomMeta(code);
+    if (!meta) {
+      return res.status(404).json({ error: 'This link has expired or does not exist.' });
+    }
+
+    const pin = getRequestPin(req);
+    if (!verifyRoomPin(meta, pin)) {
+      return res.status(401).json({
+        error: pin ? 'Incorrect 4-digit PIN.' : 'PIN required to open this roll.',
+        pinRequired: true,
+        code: meta.code,
+        mode: meta.mode,
+        title: meta.title,
+        expiresAt: meta.expiresAt,
+      });
+    }
+
+    if (req.method === 'DELETE') {
+      const ok = await deleteRoom(code);
+      if (!ok) return res.status(404).json({ error: 'Room not found' });
+      return res.status(200).json({ ok: true });
+    }
+
+    if (req.method !== 'GET') {
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+
     const room = await readRoom(code);
     if (!room) {
       return res.status(404).json({ error: 'This link has expired or does not exist.' });
     }
     const baseUrl = getBaseUrl(req);
-    const sharePath = room.mode === 'drop' ? `/drop/${code}` : `/trip/${code}`;
+    const sharePath = room.mode === 'trip' ? `/trip/${code}` : `/drop/${code}`;
     res.status(200).json({
       room,
       sharePath,

@@ -1,4 +1,11 @@
-const { ROOM_CODE_REGEX, UUID_REGEX, deleteFileById } = require('../../../_lib/store');
+const {
+  ROOM_CODE_REGEX,
+  UUID_REGEX,
+  readRoomMeta,
+  deleteFileById,
+  getRequestPin,
+  verifyRoomPin,
+} = require('../../../_lib/store');
 
 module.exports = async (req, res) => {
   if (req.method !== 'DELETE') {
@@ -13,6 +20,12 @@ module.exports = async (req, res) => {
   }
 
   try {
+    const meta = await readRoomMeta(code);
+    if (!meta) return res.status(404).json({ error: 'Room not found' });
+    if (!verifyRoomPin(meta, getRequestPin(req))) {
+      return res.status(401).json({ error: 'PIN required.' });
+    }
+
     const ok = await deleteFileById(code, fileId);
     if (!ok) return res.status(404).json({ error: 'File not found' });
     res.setHeader('Cache-Control', 'no-store');

@@ -5,10 +5,13 @@ const {
   isR2Enabled,
   isTrustedMediaUrl,
   r2HeadObject,
+  readRoomMeta,
   readRoom,
   saveFileMeta,
   sanitizeFilename,
   inferKind,
+  getRequestPin,
+  verifyRoomPin,
 } = require('../../_lib/store');
 const { LIMITS, checkRateLimit, isAllowedMediaType } = require('../../_lib/limits');
 
@@ -26,6 +29,14 @@ module.exports = async (req, res) => {
   }
 
   try {
+    const meta = await readRoomMeta(code);
+    if (!meta) {
+      return res.status(404).json({ error: 'This link has expired or does not exist.' });
+    }
+    if (!verifyRoomPin(meta, getRequestPin(req))) {
+      return res.status(401).json({ error: 'PIN required.' });
+    }
+
     const room = await readRoom(code);
     if (!room) {
       return res.status(404).json({ error: 'This link has expired or does not exist.' });
@@ -50,7 +61,6 @@ module.exports = async (req, res) => {
       const ext = path.extname(originalName).toLowerCase();
       const blobUrl = String(item.blobUrl || '');
 
-      // Block phishing / XSS / SSRF URL injection: only accept our own R2 or Vercel Blob hosts
       if (!isTrustedMediaUrl(blobUrl)) {
         return res.status(400).json({ error: 'Untrusted media URL rejected.' });
       }
@@ -64,7 +74,6 @@ module.exports = async (req, res) => {
         if (!storageKey.startsWith(`rooms/${code}/media/`)) {
           return res.status(400).json({ error: 'Invalid storage key for this room.' });
         }
-        // Read true size & content-type directly from Cloudflare R2 instead of trusting client
         const head = await r2HeadObject(storageKey);
         if (!head) {
           return res.status(400).json({ error: 'Uploaded file was not found in storage.' });
@@ -74,7 +83,7 @@ module.exports = async (req, res) => {
       }
 
       if (!isAllowedMediaType(verifiedMime, ext)) {
-        return res.status(415).json({ error: 'Only photos and videos are allowed.' });
+        return res.status(415).json({ error: 'File type not allowed.' });
       }
       if (verifiedSize <= 0 || verifiedSize > LIMITS.MAX_FILE_BYTES) {
         return res.status(413).json({
