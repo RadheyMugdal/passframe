@@ -342,10 +342,10 @@
     appEl.innerHTML = `
       <section class="hero fade-up">
         <div>
-          <p class="eyebrow">iPhone ↔ Android · Original Quality</p>
-          <h1 class="hero-title">Pass photos across phones <em>without</em> swapping numbers.</h1>
+          <p class="eyebrow">iPhone · Android · Mac · Windows — No Number Needed</p>
+          <h1 class="hero-title">Share full-quality photos across any phone — <em>no app, no number.</em></h1>
           <p class="hero-copy">
-            One scannable QR code for two everyday moments: getting a photo back from a stranger with an iPhone, and collecting full-resolution trip photos from mixed groups. Zero app installs, zero compression.
+            One scannable QR code replaces AirDrop limits and awkward WhatsApp number swaps. Perfect for group trips, events, coworkers, or getting a shot back from a stranger — untouched original quality, auto-expiring links.
           </p>
         </div>
         <div class="hero-stats">
@@ -355,7 +355,7 @@
           </div>
           <div class="stat-item">
             <strong>0</strong>
-            <span>Apps or accounts</span>
+            <span>Phone numbers or apps</span>
           </div>
           <div class="stat-item">
             <strong>Auto</strong>
@@ -367,24 +367,24 @@
       <section class="mode-grid fade-up delay-1">
         <article class="mode-card">
           <div>
-            <span class="mode-index">01 · STRANGER → YOU</span>
+            <span class="mode-index">01 · INSTANT 1-ON-1 DROP</span>
             <h2 class="mode-title">Quick Drop</h2>
             <p class="mode-desc">
-              Someone just took your photo on their phone. Show them a QR code — they scan with their normal camera, pick the shots, and they land on your screen in full quality. No WhatsApp number needed.
+              Receive full-quality photos or videos from anyone — a friend, client, coworker, or stranger who clicked your photo. Flash your QR code, they scan with their camera, and shots arrive instantly. Zero contact info shared.
             </p>
           </div>
           <div class="mode-footer">
-            <span class="mode-meta">1H EXPIRY · LIVE PUSH</span>
+            <span class="mode-meta">1H EXPIRY · WHATSAPP-FREE</span>
             <button class="btn btn-primary" type="button" id="start-drop-btn">Show My QR →</button>
           </div>
         </article>
 
         <article class="mode-card mode-card-dark">
           <div>
-            <span class="mode-index">02 · GROUP ALBUM</span>
+            <span class="mode-index">02 · SHARED GROUP ALBUM</span>
             <h2 class="mode-title">Trip Roll</h2>
             <p class="mode-desc">
-              Back from a trip with friends or family on mixed iPhones and Androids. Everyone opens one link, drops their photos and 4K videos, filters by person, and downloads the whole roll as a ZIP.
+              One shared link for trips, weddings, birthdays, and team events. Mixed iPhone and Android users drop originals in one place, filter by person, and download everything as a single uncompressed ZIP.
             </p>
           </div>
           <div class="mode-footer">
