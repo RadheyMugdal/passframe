@@ -1,6 +1,5 @@
 const path = require('path');
 const { Readable } = require('stream');
-const archiver = require('archiver');
 const { ROOM_CODE_REGEX, readRoom } = require('../../_lib/store');
 
 module.exports = async (req, res) => {
@@ -10,6 +9,7 @@ module.exports = async (req, res) => {
   }
 
   try {
+    const { default: archiver } = await import('archiver');
     const room = await readRoom(code);
     if (!room || room.files.length === 0) {
       return res.status(404).json({ error: 'No files to download' });

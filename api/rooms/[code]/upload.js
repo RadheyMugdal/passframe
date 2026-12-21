@@ -1,5 +1,5 @@
 const { handleUpload } = require('@vercel/blob/client');
-const { ROOM_CODE_REGEX, readRoom } = require('../../_lib/store');
+const { ROOM_CODE_REGEX, roomExists } = require('../../_lib/store');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
@@ -21,12 +21,13 @@ module.exports = async (req, res) => {
         if (!pathname.startsWith(`rooms/${code}/media/`)) {
           throw new Error('Invalid upload destination');
         }
-        const room = await readRoom(code);
-        if (!room) {
+        const exists = await roomExists(code);
+        if (!exists) {
           throw new Error('This link has expired or does not exist.');
         }
         return {
           addRandomSuffix: true,
+          allowOverwrite: false,
           maximumSizeInBytes: 250 * 1024 * 1024, // 250 MB per original file
           tokenPayload: JSON.stringify({ code }),
         };

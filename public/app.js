@@ -122,17 +122,20 @@
 
   function readImageDimensions(file) {
     return new Promise((resolve) => {
-      if (!file.type.startsWith('image/')) return resolve({ w: 0, h: 0 });
+      if (!file.type || !file.type.startsWith('image/')) return resolve({ w: 0, h: 0 });
+      let done = false;
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { URL.revokeObjectURL(url); } catch {}
+        resolve(val);
+      };
       const url = URL.createObjectURL(file);
+      const timer = setTimeout(() => finish({ w: 0, h: 0 }), 2000);
       const img = new Image();
-      img.onload = () => {
-        URL.revokeObjectURL(url);
-        resolve({ w: img.naturalWidth || 0, h: img.naturalHeight || 0 });
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        resolve({ w: 0, h: 0 });
-      };
+      img.onload = () => finish({ w: img.naturalWidth || 0, h: img.naturalHeight || 0 });
+      img.onerror = () => finish({ w: 0, h: 0 });
       img.src = url;
     });
   }
@@ -840,8 +843,10 @@
   // Upload Handling (XHR for real progress bar)
   // ---------------------------------------------------------------------------
   fileInput.addEventListener('change', () => {
-    if (fileInput.files && fileInput.files.length > 0) {
-      handleUpload(Array.from(fileInput.files));
+    const selected = fileInput.files ? Array.from(fileInput.files) : [];
+    fileInput.value = '';
+    if (selected.length > 0) {
+      handleUpload(selected);
     }
   });
 
@@ -905,45 +910,106 @@
         const { upload } = await import('https://esm.sh/@vercel/blob@3/client');
         const totalBytes = files.reduce((s, f) => s + (f.size || 0), 0) || 1;
         let completedBytes = 0;
-        const uploadedMeta = [];
+        let savedCount = 0;
+        let failedCount = 0;
+        let lastError = '';
 
         for (let i = 0; i < files.length; i++) {
           const f = files[i];
-          const safeName = String(f.name || 'frame').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 120);
-          if (text) text.textContent = `Sending ${i + 1} / ${files.length}: ${f.name}`;
+          const safeName = String(f.name || `frame-${i + 1}`)
+            .replace(/[^a-zA-Z0-9._-]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .slice(0, 120) || `frame-${i + 1}`;
+          if (text) text.textContent = `Sending ${i + 1} / ${files.length}: ${f.name || safeName}`;
 
-          const blob = await upload(`rooms/${state.room.code}/media/${safeName}`, f, {
-            access: 'public',
-            handleUploadUrl: `/api/rooms/${state.room.code}/upload`,
-            onUploadProgress: (evt) => {
-              const loaded = completedBytes + (evt.loaded || 0);
-              const pct = Math.min(99, Math.round((loaded / totalBytes) * 100));
-              if (fill) fill.style.width = `${pct}%`;
-              if (pctEl) pctEl.textContent = `${pct}%`;
-            },
-          });
+          try {
+            const uniquePrefix = `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+            const blob = await upload(`rooms/${state.room.code}/media/${uniquePrefix}-${safeName}`, f, {
+              access: 'public',
+              handleUploadUrl: `/api/rooms/${state.room.code}/upload`,
+              onUploadProgress: (evt) => {
+                const loaded = completedBytes + (evt.loaded || 0);
+                const pct = Math.min(99, Math.round((loaded / totalBytes) * 100));
+                if (fill) fill.style.width = `${pct}%`;
+                if (pctEl) pctEl.textContent = `${pct}%`;
+              },
+            });
 
-          completedBytes += f.size || 0;
-          uploadedMeta.push({
-            originalName: f.name || safeName,
-            mimeType: f.type || blob.contentType || 'application/octet-stream',
-            size: f.size || 0,
-            width: dims[i]?.w || 0,
-            height: dims[i]?.h || 0,
-            blobUrl: blob.url,
-            downloadUrl: blob.downloadUrl,
-          });
+            completedBytes += f.size || 0;
+
+            const saveRes = await fetch(`/api/rooms/${state.room.code}/files`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                uploader,
+                files: [
+                  {
+                    originalName: f.name || safeName,
+                    mimeType: f.type || blob.contentType || 'application/octet-stream',
+                    size: f.size || 0,
+                    width: dims[i]?.w || 0,
+                    height: dims[i]?.h || 0,
+                    blobUrl: blob.url,
+                    downloadUrl: blob.downloadUrl,
+                  },
+                ],
+              }),
+            });
+
+            if (!saveRes.ok) {
+              const errBody = await saveRes.json().catch(() => ({}));
+              throw new Error(errBody.error || 'Could not save upload metadata');
+            }
+
+            const data = await saveRes.json();
+            savedCount += data.files.length;
+
+            // Update UI immediately after each file finishes
+            if (state.isSenderMode) {
+              state.senderSentItems.unshift(...data.files);
+              const listWrap = document.getElementById('sender-sent-list');
+              const rows = document.getElementById('sender-sent-rows');
+              if (listWrap && rows) {
+                listWrap.hidden = false;
+                rows.innerHTML = state.senderSentItems
+                  .map(
+                    (item) => `
+                      <div class="sent-item">
+                        <span>${escapeHtml(item.originalName)}</span>
+                        <span>✓ ${formatBytes(item.size)}</span>
+                      </div>
+                    `
+                  )
+                  .join('');
+              }
+            } else {
+              state.room = data.room;
+              renderRoomContent();
+            }
+          } catch (fileErr) {
+            failedCount++;
+            lastError = fileErr.message || 'Upload failed';
+            console.error('Failed uploading file:', f.name, fileErr);
+          }
         }
 
-        const saveRes = await fetch(`/api/rooms/${state.room.code}/files`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uploader, files: uploadedMeta }),
-        });
+        state.uploading = false;
+        if (fill) fill.style.width = '100%';
+        if (pctEl) pctEl.textContent = '100%';
+        setTimeout(() => {
+          if (wrap) wrap.hidden = true;
+        }, 600);
 
-        if (!saveRes.ok) throw new Error('Could not save upload metadata');
-        const data = await saveRes.json();
-        onUploadSuccess(data);
+        if (savedCount > 0 && failedCount === 0) {
+          showToast(
+            `${state.isSenderMode ? 'Sent' : 'Added'} ${savedCount} full-quality ${savedCount === 1 ? 'frame' : 'frames'}!`,
+            'success'
+          );
+        } else if (savedCount > 0 && failedCount > 0) {
+          showToast(`Uploaded ${savedCount}, failed ${failedCount} (${lastError})`, 'error');
+        } else {
+          showToast(lastError || 'Upload failed. Please try again.', 'error');
+        }
       } catch (err) {
         state.uploading = false;
         if (wrap) wrap.hidden = true;

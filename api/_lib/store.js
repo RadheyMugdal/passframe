@@ -56,6 +56,14 @@ async function fetchJsonBlob(url) {
   return res.json();
 }
 
+async function roomExists(code) {
+  if (!ROOM_CODE_REGEX.test(code)) return false;
+  const { blobs } = await list({ prefix: `rooms/${code}/room.json`, limit: 1 });
+  if (blobs.length === 0) return false;
+  const room = await fetchJsonBlob(blobs[0].url);
+  return Boolean(room && room.expiresAt > Date.now());
+}
+
 async function readRoom(code) {
   if (!ROOM_CODE_REGEX.test(code)) return null;
 
@@ -171,6 +179,7 @@ module.exports = {
   getBaseUrl,
   sanitizeFilename,
   inferKind,
+  roomExists,
   readRoom,
   createRoom,
   saveFileMeta,
