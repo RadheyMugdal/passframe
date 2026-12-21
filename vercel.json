@@ -4,6 +4,22 @@
     { "source": "/drop/:code", "destination": "/index.html" },
     { "source": "/trip/:code", "destination": "/index.html" }
   ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
+        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload" },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' https://esm.sh; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://*.r2.dev https://*.public.blob.vercel-storage.com; media-src 'self' blob: https://*.r2.dev https://*.public.blob.vercel-storage.com; connect-src 'self' https://*.r2.cloudflarestorage.com https://*.r2.dev https://*.public.blob.vercel-storage.com https://esm.sh; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        }
+      ]
+    }
+  ],
   "functions": {
     "api/**/*.js": {
       "maxDuration": 30

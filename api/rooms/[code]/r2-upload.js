@@ -34,10 +34,13 @@ module.exports = async (req, res) => {
     const rawName = sanitizeFilename(body.filename || 'frame');
     const ext = path.extname(rawName).toLowerCase();
     const contentType = String(body.contentType || 'application/octet-stream');
-    const fileSize = Number(body.size) || 0;
+    const fileSize = Number(body.size);
 
     if (!isAllowedMediaType(contentType, ext)) {
       return res.status(415).json({ error: 'Only photos and videos are allowed.' });
+    }
+    if (!Number.isFinite(fileSize) || fileSize <= 0) {
+      return res.status(400).json({ error: 'Valid positive file size is required.' });
     }
     if (fileSize > LIMITS.MAX_FILE_BYTES) {
       return res.status(413).json({
@@ -60,7 +63,8 @@ module.exports = async (req, res) => {
     const prefix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const key = `rooms/${code}/media/${prefix}-${safeName}`;
 
-    const signed = await createPresignedUploadUrl(key, contentType);
+    const signed = await createPresignedUploadUrl(key, contentType, fileSize);
+    res.setHeader('Cache-Control', 'no-store');
     res.status(200).json(signed);
   } catch (err) {
     console.error('R2 presign error:', err);

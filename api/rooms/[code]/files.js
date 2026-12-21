@@ -2,6 +2,9 @@ const crypto = require('crypto');
 const path = require('path');
 const {
   ROOM_CODE_REGEX,
+  isR2Enabled,
+  isTrustedMediaUrl,
+  r2HeadObject,
   readRoom,
   saveFileMeta,
   sanitizeFilename,
@@ -45,15 +48,35 @@ module.exports = async (req, res) => {
     for (const item of items) {
       const originalName = sanitizeFilename(item.originalName);
       const ext = path.extname(originalName).toLowerCase();
-      const mimeType = String(item.mimeType || 'application/octet-stream');
-      const size = Number(item.size) || 0;
       const blobUrl = String(item.blobUrl || '');
 
-      if (!blobUrl.startsWith('https://')) continue;
-      if (!isAllowedMediaType(mimeType, ext)) {
+      // Block phishing / XSS / SSRF URL injection: only accept our own R2 or Vercel Blob hosts
+      if (!isTrustedMediaUrl(blobUrl)) {
+        return res.status(400).json({ error: 'Untrusted media URL rejected.' });
+      }
+
+      let verifiedSize = Number(item.size) || 0;
+      let verifiedMime = String(item.mimeType || 'application/octet-stream');
+      let storageKey = null;
+
+      if (isR2Enabled()) {
+        storageKey = String(item.storageKey || '');
+        if (!storageKey.startsWith(`rooms/${code}/media/`)) {
+          return res.status(400).json({ error: 'Invalid storage key for this room.' });
+        }
+        // Read true size & content-type directly from Cloudflare R2 instead of trusting client
+        const head = await r2HeadObject(storageKey);
+        if (!head) {
+          return res.status(400).json({ error: 'Uploaded file was not found in storage.' });
+        }
+        verifiedSize = head.size;
+        verifiedMime = head.contentType || verifiedMime;
+      }
+
+      if (!isAllowedMediaType(verifiedMime, ext)) {
         return res.status(415).json({ error: 'Only photos and videos are allowed.' });
       }
-      if (size > LIMITS.MAX_FILE_BYTES) {
+      if (verifiedSize <= 0 || verifiedSize > LIMITS.MAX_FILE_BYTES) {
         return res.status(413).json({
           error: `File exceeds ${Math.round(LIMITS.MAX_FILE_BYTES / (1024 * 1024))} MB limit.`,
         });
@@ -63,7 +86,7 @@ module.exports = async (req, res) => {
           error: `Room reached its ${LIMITS.MAX_ROOM_FILES}-file limit.`,
         });
       }
-      if (runningBytes + size > LIMITS.MAX_ROOM_BYTES) {
+      if (runningBytes + verifiedSize > LIMITS.MAX_ROOM_BYTES) {
         return res.status(413).json({
           error: `Room reached its ${Math.round(LIMITS.MAX_ROOM_BYTES / (1024 * 1024))} MB limit.`,
         });
@@ -73,25 +96,26 @@ module.exports = async (req, res) => {
       const record = {
         id,
         originalName,
-        mimeType,
-        kind: inferKind(mimeType, ext),
-        size,
+        mimeType: verifiedMime,
+        kind: inferKind(verifiedMime, ext),
+        size: verifiedSize,
         width: Number(item.width) || null,
         height: Number(item.height) || null,
         uploader,
         uploadedAt: Date.now(),
         blobUrl,
-        storageKey: item.storageKey || null,
+        storageKey,
         url: blobUrl,
-        downloadUrl: item.downloadUrl || blobUrl,
+        downloadUrl: isTrustedMediaUrl(item.downloadUrl) ? item.downloadUrl : blobUrl,
       };
       await saveFileMeta(code, record);
       created.push(record);
       runningCount += 1;
-      runningBytes += size;
+      runningBytes += verifiedSize;
     }
 
     const updatedRoom = await readRoom(code);
+    res.setHeader('Cache-Control', 'no-store');
     res.status(201).json({ files: created, room: updatedRoom });
   } catch (err) {
     console.error('Save file meta error:', err);

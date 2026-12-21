@@ -5,6 +5,7 @@ const {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   DeleteObjectsCommand,
 } = require('@aws-sdk/client-s3');
@@ -12,6 +13,7 @@ const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_REGEX = /^[A-Z2-9]{6}$/;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const EXPIRY_OPTIONS_MS = {
   '1h': 1 * 60 * 60 * 1000,
@@ -51,6 +53,23 @@ function getR2Client() {
 
 function getR2PublicBase() {
   return String(process.env.R2_PUBLIC_URL || '').replace(/\/+$/, '');
+}
+
+function isTrustedMediaUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    if (parsed.protocol !== 'https:') return false;
+    if (isR2Enabled()) {
+      const r2Host = new URL(getR2PublicBase()).hostname.toLowerCase();
+      if (parsed.hostname.toLowerCase() === r2Host) return true;
+    }
+    if (parsed.hostname.toLowerCase().endsWith('.public.blob.vercel-storage.com')) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 function generateRoomCode() {
@@ -109,6 +128,20 @@ async function r2GetJson(key) {
   }
 }
 
+async function r2HeadObject(key) {
+  try {
+    const out = await getR2Client().send(
+      new HeadObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: key })
+    );
+    return {
+      size: Number(out.ContentLength) || 0,
+      contentType: String(out.ContentType || 'application/octet-stream'),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function r2PutJson(key, data) {
   await getR2Client().send(
     new PutObjectCommand({
@@ -141,13 +174,22 @@ async function r2DeleteKeys(keys) {
   );
 }
 
-async function createPresignedUploadUrl(key, contentType) {
-  const cmd = new PutObjectCommand({
+// Cryptographically binds BOTH ContentType AND exact ContentLength into the S3 signature
+// so Cloudflare R2 itself rejects mismatched/oversized uploads with 403 SignatureDoesNotMatch.
+async function createPresignedUploadUrl(key, contentType, contentLength) {
+  const params = {
     Bucket: process.env.R2_BUCKET_NAME,
     Key: key,
     ContentType: contentType || 'application/octet-stream',
+  };
+  if (Number.isFinite(contentLength) && contentLength > 0) {
+    params.ContentLength = contentLength;
+  }
+  const cmd = new PutObjectCommand(params);
+  const uploadUrl = await getSignedUrl(getR2Client(), cmd, {
+    expiresIn: 600,
+    signableHeaders: new Set(['content-type', 'content-length']),
   });
-  const uploadUrl = await getSignedUrl(getR2Client(), cmd, { expiresIn: 900 });
   const publicUrl = `${getR2PublicBase()}/${key}`;
   return { uploadUrl, publicUrl, key };
 }
@@ -287,12 +329,17 @@ async function saveFileMeta(code, record) {
 }
 
 async function deleteFileById(code, fileId) {
+  if (!ROOM_CODE_REGEX.test(code) || !UUID_REGEX.test(fileId)) return false;
+
   if (isR2Enabled()) {
     const metaKey = `rooms/${code}/meta/${fileId}.json`;
     const meta = await r2GetJson(metaKey);
     if (!meta) return false;
     const toDelete = [metaKey];
-    if (meta.storageKey) toDelete.push(meta.storageKey);
+    // Strict prefix guard prevents cross-room object deletion
+    if (meta.storageKey && String(meta.storageKey).startsWith(`rooms/${code}/media/`)) {
+      toDelete.push(meta.storageKey);
+    }
     await r2DeleteKeys(toDelete);
     return true;
   }
@@ -303,13 +350,14 @@ async function deleteFileById(code, fileId) {
 
   const meta = await fetchJsonBlob(metaBlob.url);
   const toDelete = [metaBlob.url];
-  if (meta?.blobUrl) toDelete.push(meta.blobUrl);
+  if (meta?.blobUrl && isTrustedMediaUrl(meta.blobUrl)) toDelete.push(meta.blobUrl);
 
   await del(toDelete);
   return true;
 }
 
 async function deleteRoom(code) {
+  if (!ROOM_CODE_REGEX.test(code)) return false;
   if (isR2Enabled()) {
     const keys = await r2ListKeys(`rooms/${code}/`);
     if (keys.length === 0) return false;
@@ -324,11 +372,14 @@ async function deleteRoom(code) {
 
 module.exports = {
   ROOM_CODE_REGEX,
+  UUID_REGEX,
   isR2Enabled,
   getStorageProvider,
+  isTrustedMediaUrl,
   getBaseUrl,
   sanitizeFilename,
   inferKind,
+  r2HeadObject,
   createPresignedUploadUrl,
   roomExists,
   readRoom,

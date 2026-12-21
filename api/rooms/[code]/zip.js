@@ -1,6 +1,6 @@
 const path = require('path');
 const { Readable } = require('stream');
-const { ROOM_CODE_REGEX, readRoom } = require('../../_lib/store');
+const { ROOM_CODE_REGEX, isTrustedMediaUrl, readRoom } = require('../../_lib/store');
 const { LIMITS, checkRateLimit } = require('../../_lib/limits');
 
 module.exports = async (req, res) => {
@@ -8,7 +8,7 @@ module.exports = async (req, res) => {
   if (!ROOM_CODE_REGEX.test(code)) {
     return res.status(400).json({ error: 'Invalid room code' });
   }
-  if (!checkRateLimit(req, res, 'zip_download', LIMITS.ZIP_PER_10_MIN, 10 * 60 * 1000)) {
+  if (!checkRateLimit(req, res, 'zip_download', LIMITS.ZIP_PER_10_MIN, 600000)) {
     return;
   }
 
@@ -22,6 +22,7 @@ module.exports = async (req, res) => {
     const safeTitle = room.title.replace(/[^a-zA-Z0-9-_]+/g, '-').replace(/^-+|-+$/g, '') || code;
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="passframe-${safeTitle}.zip"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
 
     const archive = new ZipArchive({ store: true });
     archive.on('error', (err) => {
@@ -33,7 +34,8 @@ module.exports = async (req, res) => {
 
     const usedNames = new Map();
     for (const record of room.files) {
-      if (!record.url) continue;
+      // Strict host allowlist prevents SSRF
+      if (!record.url || !isTrustedMediaUrl(record.url)) continue;
       const upstream = await fetch(record.url);
       if (!upstream.ok || !upstream.body) continue;
 

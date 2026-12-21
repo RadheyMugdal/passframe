@@ -1,4 +1,4 @@
-const { ROOM_CODE_REGEX, deleteFileById } = require('../../../_lib/store');
+const { ROOM_CODE_REGEX, UUID_REGEX, deleteFileById } = require('../../../_lib/store');
 
 module.exports = async (req, res) => {
   if (req.method !== 'DELETE') {
@@ -8,13 +8,14 @@ module.exports = async (req, res) => {
   const code = String(req.query.code || '').toUpperCase();
   const fileId = String(req.query.fileId || '');
 
-  if (!ROOM_CODE_REGEX.test(code) || !fileId) {
+  if (!ROOM_CODE_REGEX.test(code) || !UUID_REGEX.test(fileId)) {
     return res.status(400).json({ error: 'Invalid request' });
   }
 
   try {
     const ok = await deleteFileById(code, fileId);
     if (!ok) return res.status(404).json({ error: 'File not found' });
+    res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({ ok: true, fileId });
   } catch (err) {
     console.error('Delete file error:', err);
