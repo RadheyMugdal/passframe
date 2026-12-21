@@ -1,0 +1,54 @@
+const path = require('path');
+const { Readable } = require('stream');
+const archiver = require('archiver');
+const { ROOM_CODE_REGEX, readRoom } = require('../../_lib/store');
+
+module.exports = async (req, res) => {
+  const code = String(req.query.code || '').toUpperCase();
+  if (!ROOM_CODE_REGEX.test(code)) {
+    return res.status(400).json({ error: 'Invalid room code' });
+  }
+
+  try {
+    const room = await readRoom(code);
+    if (!room || room.files.length === 0) {
+      return res.status(404).json({ error: 'No files to download' });
+    }
+
+    const safeTitle = room.title.replace(/[^a-zA-Z0-9-_]+/g, '-').replace(/^-+|-+$/g, '') || code;
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="passframe-${safeTitle}.zip"`);
+
+    const archive = archiver('zip', { store: true });
+    archive.on('error', (err) => {
+      console.error('ZIP error:', err);
+      if (!res.headersSent) res.status(500).end();
+    });
+
+    archive.pipe(res);
+
+    const usedNames = new Map();
+    for (const record of room.files) {
+      if (!record.url) continue;
+      const upstream = await fetch(record.url);
+      if (!upstream.ok || !upstream.body) continue;
+
+      let entryName = record.originalName;
+      const count = usedNames.get(entryName) || 0;
+      if (count > 0) {
+        const ext = path.extname(entryName);
+        const stem = path.basename(entryName, ext);
+        entryName = `${stem}-${count}${ext}`;
+      }
+      usedNames.set(record.originalName, count + 1);
+
+      const nodeStream = Readable.fromWeb(upstream.body);
+      archive.append(nodeStream, { name: entryName });
+    }
+
+    await archive.finalize();
+  } catch (err) {
+    console.error('ZIP route error:', err);
+    if (!res.headersSent) res.status(500).json({ error: 'ZIP generation failed' });
+  }
+};

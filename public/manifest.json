@@ -1,0 +1,17 @@
+{
+  "name": "Passframe — Original Quality Photo Sharing",
+  "short_name": "Passframe",
+  "description": "Share full-quality photos and videos between iPhone and Android with a single QR code. No app install, no phone numbers.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F1E8",
+  "theme_color": "#141413",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
