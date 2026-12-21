@@ -9,7 +9,7 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const { default: archiver } = await import('archiver');
+    const { ZipArchive } = await import('archiver');
     const room = await readRoom(code);
     if (!room || room.files.length === 0) {
       return res.status(404).json({ error: 'No files to download' });
@@ -19,7 +19,7 @@ module.exports = async (req, res) => {
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="passframe-${safeTitle}.zip"`);
 
-    const archive = archiver('zip', { store: true });
+    const archive = new ZipArchive({ store: true });
     archive.on('error', (err) => {
       console.error('ZIP error:', err);
       if (!res.headersSent) res.status(500).end();
