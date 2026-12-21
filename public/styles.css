@@ -1664,3 +1664,25 @@ input {
     padding: 40px 32px !important;
   }
 }
+
+.site-footer {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px 24px 36px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  letter-spacing: 0.02em;
+}
+.site-footer a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--rule-strong);
+  transition: color 0.15s ease, text-decoration-color 0.15s ease;
+}
+.site-footer a:hover {
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
