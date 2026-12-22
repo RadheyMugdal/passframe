@@ -47,12 +47,14 @@ module.exports = async (req, res) => {
       return res.status(400).json({ error: 'Note text cannot be empty.' });
     }
 
-    const uploader = String(body.uploader || 'Guest').trim().slice(0, 32) || 'Guest';
+    const isEncrypted = body.encrypted === true;
+    const uploader = isEncrypted ? 'Encrypted' : String(body.uploader || 'Guest').trim().slice(0, 32) || 'Guest';
     const note = {
       id: crypto.randomUUID(),
       text,
       uploader,
       createdAt: Date.now(),
+      encrypted: isEncrypted || undefined,
     };
 
     await saveNote(code, note);

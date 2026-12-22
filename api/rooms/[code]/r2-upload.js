@@ -9,7 +9,14 @@ const {
   getRequestPin,
   verifyRoomPin,
 } = require('../../_lib/store');
-const { LIMITS, checkRateLimit, checkPinLockout, recordPinFailure, isAllowedMediaType } = require('../../_lib/limits');
+const {
+  LIMITS,
+  checkRateLimit,
+  checkPinLockout,
+  recordPinFailure,
+  isAllowedMediaType,
+  isAllowedEncryptedUpload,
+} = require('../../_lib/limits');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
@@ -51,8 +58,12 @@ module.exports = async (req, res) => {
     const ext = path.extname(rawName).toLowerCase();
     const contentType = String(body.contentType || 'application/octet-stream');
     const fileSize = Number(body.size);
+    const isEncrypted = body.encrypted === true;
 
-    if (!isAllowedMediaType(contentType, ext)) {
+    const allowed = isEncrypted
+      ? isAllowedEncryptedUpload(contentType, ext)
+      : isAllowedMediaType(contentType, ext);
+    if (!allowed) {
       return res.status(415).json({ error: 'File type not allowed. Supported: photos, videos, PDF, docs, audio.' });
     }
     if (!Number.isFinite(fileSize) || fileSize <= 0) {

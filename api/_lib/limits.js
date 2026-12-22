@@ -12,6 +12,7 @@ const LIMITS = {
   ZIP_PER_10_MIN: 12, // 12 ZIP exports / 10 min / IP
   PIN_MAX_ATTEMPTS: 8, // 8 wrong PIN guesses / 15 min before temporary lockout
   PIN_LOCKOUT_MS: 15 * 60 * 1000, // 15 minutes
+  P2P_SIGNAL_PER_MIN: 180, // WebRTC signaling requests / min / IP
 };
 
 const ALLOWED_EXTENSIONS = new Set([
@@ -273,12 +274,20 @@ function isAllowedMediaType(mimeType, ext) {
   return false;
 }
 
+function isAllowedEncryptedUpload(contentType, ext) {
+  const m = String(contentType || '').toLowerCase().split(';')[0].trim();
+  const e = String(ext || '').toLowerCase();
+  return e === '.enc' && m === 'application/octet-stream';
+}
+
 module.exports = {
   LIMITS,
   isRedisEnabled,
+  upstashPipeline,
   checkRateLimit,
   checkPinLockout,
   recordPinFailure,
   clearPinFailures,
   isAllowedMediaType,
+  isAllowedEncryptedUpload,
 };

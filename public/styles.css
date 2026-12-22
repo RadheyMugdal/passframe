@@ -1686,3 +1686,56 @@ input {
   color: var(--accent);
   text-decoration-color: var(--accent);
 }
+
+/* --------------------------------------------------------------------------
+   E2EE Badge & Direct Beam (P2P) Layout
+   -------------------------------------------------------------------------- */
+.mode-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.mode-card-beam {
+  background: var(--sage-soft);
+  border-color: rgba(44, 110, 73, 0.3);
+}
+.mode-card-beam .mode-index {
+  color: var(--sage);
+}
+.mode-card-beam .mode-footer {
+  border-top-color: rgba(44, 110, 73, 0.18);
+}
+
+.e2ee-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 99px;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  background: #141413;
+  color: #fffdf8;
+}
+
+.beam-layout {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+.beam-main {
+  min-width: 0;
+}
+.beam-layout:not(:has(.qr-panel)) {
+  grid-template-columns: 1fr;
+}
+
+@media (max-width: 980px) {
+  .mode-grid-3 {
+    grid-template-columns: 1fr;
+  }
+  .beam-layout {
+    grid-template-columns: 1fr;
+  }
+}

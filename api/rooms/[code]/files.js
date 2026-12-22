@@ -13,7 +13,14 @@ const {
   getRequestPin,
   verifyRoomPin,
 } = require('../../_lib/store');
-const { LIMITS, checkRateLimit, checkPinLockout, recordPinFailure, isAllowedMediaType } = require('../../_lib/limits');
+const {
+  LIMITS,
+  checkRateLimit,
+  checkPinLockout,
+  recordPinFailure,
+  isAllowedMediaType,
+  isAllowedEncryptedUpload,
+} = require('../../_lib/limits');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
@@ -87,7 +94,11 @@ module.exports = async (req, res) => {
         verifiedMime = head.contentType || verifiedMime;
       }
 
-      if (!isAllowedMediaType(verifiedMime, ext)) {
+      const isEncrypted = item.encrypted === true;
+      const allowed = isEncrypted
+        ? isAllowedEncryptedUpload(verifiedMime, ext)
+        : isAllowedMediaType(verifiedMime, ext);
+      if (!allowed) {
         return res.status(415).json({ error: 'File type not allowed.' });
       }
       if (verifiedSize <= 0 || verifiedSize > LIMITS.MAX_FILE_BYTES) {
@@ -107,20 +118,23 @@ module.exports = async (req, res) => {
       }
 
       const id = crypto.randomUUID();
+      const encMeta = isEncrypted && typeof item.encMeta === 'string' ? item.encMeta.slice(0, 4096) : null;
       const record = {
         id,
-        originalName,
+        originalName: isEncrypted ? 'encrypted.enc' : originalName,
         mimeType: verifiedMime,
-        kind: inferKind(verifiedMime, ext),
+        kind: isEncrypted ? 'file' : inferKind(verifiedMime, ext),
         size: verifiedSize,
-        width: Number(item.width) || null,
-        height: Number(item.height) || null,
-        uploader,
+        width: isEncrypted ? null : Number(item.width) || null,
+        height: isEncrypted ? null : Number(item.height) || null,
+        uploader: isEncrypted ? 'Encrypted' : uploader,
         uploadedAt: Date.now(),
         blobUrl,
         storageKey,
         url: blobUrl,
         downloadUrl: isTrustedMediaUrl(item.downloadUrl) ? item.downloadUrl : blobUrl,
+        encrypted: isEncrypted || undefined,
+        encMeta: encMeta || undefined,
       };
       await saveFileMeta(code, record);
       created.push(record);

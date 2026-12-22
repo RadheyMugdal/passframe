@@ -11,7 +11,7 @@ module.exports = async (req, res) => {
   try {
     const parsed = new URL(text);
     const allowedOrigin = new URL(getBaseUrl(req)).origin;
-    if (parsed.origin !== allowedOrigin || !/^\/(drop|trip)\/[A-Z2-9]{6}\/?$/i.test(parsed.pathname)) {
+    if (parsed.origin !== allowedOrigin || !/^\/(drop|trip|beam)\/[A-Z2-9]{6}\/?$/i.test(parsed.pathname)) {
       return res.status(403).send('Forbidden QR target');
     }
   } catch {

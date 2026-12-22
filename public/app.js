@@ -19,6 +19,10 @@
     selectedIds: new Set(),
     favIds: new Set(),
     roomPin: '',
+    roomKeyStr: '',
+    roomKey: null,
+    decryptedUrls: new Map(),
+    decryptedMeta: new Map(),
     ws: null,
     pollTimer: null,
     expiryTimer: null,
@@ -102,9 +106,9 @@
   function getRecentRooms() {
     try { const l = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(l) ? l.slice(0, 6) : []; } catch { return []; }
   }
-  function saveRecentRoom(room) {
+  function saveRecentRoom(room, keyStr = '') {
     const ex = getRecentRooms().filter((r) => r.code !== room.code);
-    ex.unshift({ code: room.code, mode: room.mode, title: room.title, savedAt: Date.now() });
+    ex.unshift({ code: room.code, mode: room.mode, title: room.title, keyStr: keyStr || state.roomKeyStr || '', savedAt: Date.now() });
     localStorage.setItem(RECENT_KEY, JSON.stringify(ex.slice(0, 6)));
   }
   function removeRecentRoom(code) {
@@ -158,9 +162,99 @@
   document.getElementById('sel-download-btn').addEventListener('click', () => {
     const ids = Array.from(state.selectedIds);
     if (!ids.length) return;
-    window.location.href = zipUrl(ids);
-    showToast(`Downloading ${ids.length} selected files as ZIP…`, 'success');
+    downloadZipFiles(ids);
   });
+
+  function clearDecryptedCache() {
+    for (const u of state.decryptedUrls.values()) {
+      try { URL.revokeObjectURL(u); } catch {}
+    }
+    state.decryptedUrls.clear();
+    state.decryptedMeta.clear();
+  }
+
+  async function hydrateEncryptedRoom(room) {
+    if (!state.roomKey || !room) return;
+    for (const f of room.files || []) {
+      if (f.encrypted && f.encMeta && !state.decryptedMeta.has(f.id)) {
+        try {
+          const meta = await window.PassframeCrypto.decryptJson(state.roomKey, f.encMeta);
+          state.decryptedMeta.set(f.id, meta);
+        } catch {}
+      }
+      const meta = state.decryptedMeta.get(f.id);
+      if (meta) {
+        f.originalName = meta.originalName || 'file';
+        f.mimeType = meta.mimeType || 'application/octet-stream';
+        f.kind = meta.kind || 'file';
+        f.width = meta.width || null;
+        f.height = meta.height || null;
+        f.uploader = meta.uploader || 'Guest';
+      }
+      if (f.encrypted && !state.decryptedUrls.has(f.id)) {
+        try {
+          const resp = await fetch(f.blobUrl || f.url);
+          if (resp.ok) {
+            const cipherBuf = await resp.arrayBuffer();
+            const plainBytes = await window.PassframeCrypto.decryptBytes(state.roomKey, cipherBuf);
+            const blob = new Blob([plainBytes], { type: f.mimeType || 'application/octet-stream' });
+            const objUrl = URL.createObjectURL(blob);
+            state.decryptedUrls.set(f.id, objUrl);
+          }
+        } catch (err) {
+          console.error('Decrypt failed for file:', f.id, err);
+        }
+      }
+      const decUrl = state.decryptedUrls.get(f.id);
+      if (decUrl) {
+        f.url = decUrl;
+        f.downloadUrl = decUrl;
+      }
+    }
+    for (const n of room.notes || []) {
+      if (n.encrypted && String(n.text || '').startsWith('pf1:')) {
+        try {
+          const payload = await window.PassframeCrypto.decryptJson(state.roomKey, n.text);
+          n.text = payload.text || '';
+          n.uploader = payload.uploader || 'Guest';
+        } catch {
+          n.text = '[Unable to decrypt — check link key]';
+        }
+      }
+    }
+  }
+
+  async function downloadZipFiles(ids = null) {
+    if (!state.room) return;
+    if (!state.roomKey || !(state.room.files || []).some((f) => f.encrypted)) {
+      window.location.href = zipUrl(ids);
+      showToast(ids ? `Downloading ${ids.length} selected files as ZIP…` : 'Downloading ZIP…', 'success');
+      return;
+    }
+    const target = ids ? state.room.files.filter((f) => ids.includes(f.id)) : state.room.files;
+    if (!target.length) return;
+    showToast(`Decrypting & zipping ${target.length} files…`, 'info');
+    try {
+      const entries = [];
+      for (const f of target) {
+        const resp = await fetch(f.blobUrl || f.url);
+        if (!resp.ok) continue;
+        const buf = await resp.arrayBuffer();
+        const bytes = f.encrypted ? await window.PassframeCrypto.decryptBytes(state.roomKey, buf) : new Uint8Array(buf);
+        entries.push({ name: f.originalName || 'file', bytes });
+      }
+      const zipBlob = await window.PassframeCrypto.buildZipBlob(entries);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(zipBlob);
+      const safeTitle = state.room.title.replace(/[^a-zA-Z0-9-_]+/g, '-').replace(/^-+|-+$/g, '') || state.room.code;
+      a.download = `passframe-${safeTitle}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      showToast(`Downloaded ${entries.length} decrypted files!`, 'success');
+    } catch (err) {
+      showToast(err.message || 'ZIP failed', 'error');
+    }
+  }
 
   async function loadNetworkInfo() {
     try {
@@ -205,6 +299,7 @@
           const added = (data.room.files || []).filter((f) => !prevIds.has(f.id));
           const notesChanged = (data.room.notes || []).length !== (state.room.notes || []).length;
           if (added.length > 0 || data.room.files.length !== state.room.files.length || notesChanged) {
+            await hydrateEncryptedRoom(data.room);
             state.room = data.room;
             if (!state.isSenderMode) {
               renderRoomContent();
@@ -257,6 +352,8 @@
 
   async function route() {
     closeSocket();
+    window.PassframeP2P?.stop();
+    clearDecryptedCache();
     state.room = null;
     state.selectedIds.clear();
     updateSelectionBar();
@@ -267,8 +364,26 @@
 
     const pathname = window.location.pathname;
     const params = new URLSearchParams(window.location.search);
+    const beamMatch = pathname.match(/^\/beam\/([A-Za-z0-9]{6})\/?$/);
     const dropMatch = pathname.match(/^\/drop\/([A-Za-z0-9]{6})\/?$/);
     const tripMatch = pathname.match(/^\/trip\/([A-Za-z0-9]{6})\/?$/);
+
+    if (beamMatch) {
+      const code = beamMatch[1].toUpperCase();
+      const isPeer = params.get('peer') === '1';
+      await window.PassframeP2P.mount(appEl, code, isPeer, {
+        onFallback: createQuickDrop,
+        showToast,
+        copyText,
+      });
+      return;
+    }
+
+    state.roomKeyStr = window.PassframeCrypto.readKeyFromHash();
+    state.roomKey = null;
+    if (state.roomKeyStr) {
+      try { state.roomKey = await window.PassframeCrypto.importRoomKey(state.roomKeyStr); } catch { state.roomKeyStr = ''; }
+    }
 
     if (dropMatch) {
       const code = dropMatch[1].toUpperCase();
@@ -286,6 +401,8 @@
       return;
     }
     state.roomPin = '';
+    state.roomKeyStr = '';
+    state.roomKey = null;
     renderHome();
   }
 
@@ -300,10 +417,13 @@
           <div class="recent-grid">
             ${recents
               .map(
-                (r) => `<a class="recent-card" href="/${r.mode === 'trip' ? 'trip' : 'drop'}/${r.code}" data-nav="/${r.mode === 'trip' ? 'trip' : 'drop'}/${r.code}">
-                  <div><strong>${escapeHtml(r.title)}</strong><span>${r.mode === 'trip' ? 'TRIP ROLL' : 'QUICK DROP'} · ${r.code}</span></div>
-                  <span style="font-size:1.1rem">→</span>
-                </a>`
+                (r) => {
+                  const href = `/${r.mode === 'trip' ? 'trip' : 'drop'}/${r.code}${r.keyStr ? `#k=${r.keyStr}` : ''}`;
+                  return `<a class="recent-card" href="${href}" data-nav="${href}">
+                    <div><strong>${escapeHtml(r.title)}</strong><span>${r.mode === 'trip' ? 'TRIP ROLL' : 'QUICK DROP'} · ${r.code}${r.keyStr ? ' · E2EE' : ''}</span></div>
+                    <span style="font-size:1.1rem">→</span>
+                  </a>`;
+                }
               )
               .join('')}
           </div>
@@ -326,17 +446,17 @@
         </div>
       </section>
 
-      <section class="mode-grid fade-up delay-1">
+      <section class="mode-grid mode-grid-3 fade-up delay-1">
         <article class="mode-card">
           <div>
-            <span class="mode-index">01 · INSTANT 1-ON-1 DROP</span>
+            <span class="mode-index">01 · INSTANT 1-ON-1 · E2EE</span>
             <h2 class="mode-title">Quick Drop</h2>
             <p class="mode-desc">
-              Receive photos, videos, PDFs, or text notes from anyone — a friend, print shop, coworker, or stranger who clicked your photo. Flash your QR, scan with the camera, zero contact info shared.
+              Receive encrypted photos, videos, PDFs, or notes from anyone without sharing your number. Encrypted in the browser before upload — even we cannot view them.
             </p>
           </div>
           <div class="mode-footer">
-            <span class="mode-meta">1H EXPIRY · WHATSAPP-FREE</span>
+            <span class="mode-meta">1H EXPIRY · AES-256 E2EE</span>
             <button class="btn btn-primary" type="button" id="start-drop-btn">Show My QR →</button>
           </div>
         </article>
@@ -346,12 +466,26 @@
             <span class="mode-index">02 · SHARED GROUP ALBUM</span>
             <h2 class="mode-title">Trip Roll</h2>
             <p class="mode-desc">
-              One shared link for trips, weddings, birthdays, and team events. Select favorites, download only the shots you want as a ZIP, print a Table QR Card, or lock the roll with a 4-digit PIN.
+              One encrypted link for trips, weddings, and team events. Favorite shots, download selected files as a ZIP, print a QR Table Card, or lock with a 4-digit PIN.
             </p>
           </div>
           <div class="mode-footer">
-            <span class="mode-meta">15M–7D · PIN · PRINTABLE QR</span>
+            <span class="mode-meta">15M–7D · PIN · E2EE</span>
             <button class="btn btn-light" type="button" id="start-trip-btn">Create Trip Roll →</button>
+          </div>
+        </article>
+
+        <article class="mode-card mode-card-beam">
+          <div>
+            <span class="mode-index">03 · PEER-TO-PEER · WEBRTC</span>
+            <h2 class="mode-title">Direct Beam</h2>
+            <p class="mode-desc">
+              Stream unlimited-size 4K videos and files straight phone-to-phone with zero cloud storage. Both devices stay open; nothing ever touches a server.
+            </p>
+          </div>
+          <div class="mode-footer">
+            <span class="mode-meta">NO LIMIT · DTLS P2P</span>
+            <button class="btn btn-dark" type="button" id="start-beam-btn">Start Beam →</button>
           </div>
         </article>
       </section>
@@ -378,6 +512,10 @@
 
     document.getElementById('start-drop-btn').addEventListener('click', createQuickDrop);
     document.getElementById('start-trip-btn').addEventListener('click', () => openModal('trip-modal'));
+    document.getElementById('start-beam-btn').addEventListener('click', () => {
+      const code = window.PassframeCrypto.generateCode(6);
+      navigate(`/beam/${code}`);
+    });
     document.getElementById('join-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const raw = document.getElementById('join-code-input').value.trim().toUpperCase();
@@ -391,6 +529,7 @@
 
   async function createQuickDrop() {
     try {
+      const keyStr = await window.PassframeCrypto.generateRoomKey();
       const res = await fetch('/api/rooms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -398,8 +537,8 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Failed to create Quick Drop');
-      saveRecentRoom(data.room);
-      navigate(`/drop/${data.room.code}`);
+      saveRecentRoom(data.room, keyStr);
+      navigate(`/drop/${data.room.code}#k=${keyStr}`);
     } catch (err) {
       showToast(err.message || 'Could not create room', 'error');
     }
@@ -457,10 +596,11 @@
         return;
       }
       const data = await res.json();
+      await hydrateEncryptedRoom(data.room);
       state.room = data.room;
       state.sharePath = data.sharePath;
       state.shareUrl = data.shareUrl;
-      saveRecentRoom(data.room);
+      saveRecentRoom(data.room, state.roomKeyStr);
       if (state.isSenderMode && data.room.mode === 'drop') renderSenderView();
       else { renderRoomShell(); renderRoomContent(); renderNotesList(); }
       connectSocket(code);
@@ -470,7 +610,9 @@
   }
 
   function getSenderShareUrl() {
-    return !state.room ? '' : state.room.mode === 'drop' ? `${state.shareUrl}?sender=1` : state.shareUrl;
+    if (!state.room) return '';
+    const hash = state.roomKeyStr ? `#k=${state.roomKeyStr}` : '';
+    return state.room.mode === 'drop' ? `${state.shareUrl}?sender=1${hash}` : `${state.shareUrl}${hash}`;
   }
 
   function renderSenderView() {
@@ -506,8 +648,9 @@
     const room = state.room;
     const isDrop = room.mode === 'drop';
     const scanUrl = getSenderShareUrl();
-    const qrSrc = `/api/qr?text=${encodeURIComponent(scanUrl)}`;
+    const qrSrc = state.roomKeyStr ? '' : `/api/qr?text=${encodeURIComponent(scanUrl)}`;
     const lockBadge = room.hasPin ? `<span class="mono-badge" style="background:var(--bg-deep);color:var(--ink)">PIN LOCKED</span>` : '';
+    const e2eeBadge = state.roomKeyStr ? `<span class="e2ee-badge" title="Encrypted in browser with AES-256-GCM">E2EE · AES-256</span>` : '';
 
     const headerHtml = `
       <section class="room-header fade-up">
@@ -516,6 +659,7 @@
           <div class="room-title-row">
             <h1 class="room-title">${escapeHtml(room.title)}</h1>
             <span class="status-pill"><span class="dot"></span><span id="live-count-label">${state.networkInfo?.mode === 'cloud' ? 'Live sync on' : `${room.liveCount || 1} connected`}</span></span>
+            ${e2eeBadge}
             ${lockBadge}
           </div>
           <div class="room-meta-line">
@@ -574,26 +718,35 @@
             <div class="qr-frame">
               <span class="reticle tl"></span><span class="reticle tr"></span>
               <span class="reticle bl"></span><span class="reticle br"></span>
-              <img src="${qrSrc}" alt="Quick Drop QR Code" />
+              <img id="drop-qr-img" src="${qrSrc}" alt="Quick Drop QR Code" />
             </div>
             <p class="mono-code-lg">${room.code}</p>
             <p class="qr-hint">${escapeHtml(scanUrl)}</p>
             <div class="qr-panel-buttons">
               <button class="btn btn-primary" type="button" id="panel-copy-btn">Copy Sender Link</button>
-              <a class="btn btn-ghost" href="/drop/${room.code}?sender=1" target="_blank" rel="noopener">Preview Sender View ↗</a>
+              <a class="btn btn-ghost" href="/drop/${room.code}?sender=1${state.roomKeyStr ? `#k=${state.roomKeyStr}` : ''}" target="_blank" rel="noopener">Preview Sender View ↗</a>
             </div>
-            <p class="qr-note">Keep this tab open. Files and notes appear live on the right.</p>
+            <p class="qr-note">Keep this tab open. ${state.roomKeyStr ? 'Key stays inside the QR — server never sees it.' : 'Files and notes appear live on the right.'}</p>
           </aside>
           <div>${uploadZoneHtml}${notesPanelHtml}<div id="room-content"></div></div>
         </div>
       `;
       document.getElementById('panel-copy-btn').addEventListener('click', () => copyText(scanUrl, 'Sender link copied!'));
+      if (state.roomKeyStr) {
+        window.PassframeCrypto.makeQrDataUrl(scanUrl)
+          .then((url) => { const img = document.getElementById('drop-qr-img'); if (img) img.src = url; })
+          .catch(() => {});
+      }
     } else {
       appEl.innerHTML = `${headerHtml}<div class="fade-up delay-1">${uploadZoneHtml}${notesPanelHtml}<div id="room-content"></div></div>`;
     }
 
     document.getElementById('open-qr-btn').addEventListener('click', openQrModal);
     document.getElementById('copy-link-btn').addEventListener('click', () => copyText(scanUrl, 'Share link copied!'));
+    document.getElementById('zip-btn').addEventListener('click', (e) => {
+      e.preventDefault();
+      downloadZipFiles(null);
+    });
     document.getElementById('destroy-room-btn').addEventListener('click', async () => {
       if (!confirm('Permanently delete this roll and ALL uploaded files right now? This cannot be undone.')) return;
       const res = await fetch(`/api/rooms/${room.code}`, { method: 'DELETE', headers: pinHeaders() });
@@ -615,17 +768,22 @@
       const uploader = (document.getElementById('uploader-name-input')?.value || getSavedName() || 'Guest').trim();
       saveName(uploader);
       try {
+        const isEnc = Boolean(state.roomKey);
+        const payloadText = isEnc
+          ? await window.PassframeCrypto.encryptJson(state.roomKey, { text, uploader })
+          : text;
         const res = await fetch(`/api/rooms/${room.code}/notes`, {
           method: 'POST',
           headers: pinHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ text, uploader }),
+          body: JSON.stringify({ text: payloadText, uploader, encrypted: isEnc }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || 'Could not drop note');
         input.value = '';
+        await hydrateEncryptedRoom(data.room);
         state.room = data.room;
         renderNotesList();
-        showToast('Note shared!', 'success');
+        showToast(isEnc ? 'Encrypted note shared!' : 'Note shared!', 'success');
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -883,17 +1041,50 @@
           const safeName = String(f.name || `frame-${i + 1}`).replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 120) || `frame-${i + 1}`;
           if (text) text.textContent = `Sending ${i + 1} / ${files.length}: ${f.name || safeName}`;
           try {
-            let blobUrl = ''; let downloadUrl = ''; let storageKey = null;
+            let blobUrl = ''; let downloadUrl = ''; let storageKey = null; let isEncrypted = false; let encMeta = null;
             if (useR2) {
-              const contentType = f.type || 'application/octet-stream';
+              isEncrypted = Boolean(state.roomKey);
+              let uploadPayload = f;
+              let uploadName = f.name || safeName;
+              let uploadMime = f.type || 'application/octet-stream';
+              if (isEncrypted) {
+                const plainBuf = await f.arrayBuffer();
+                const cipherBytes = await window.PassframeCrypto.encryptBytes(state.roomKey, plainBuf);
+                const ext = uploadName.includes('.') ? uploadName.split('.').pop().toLowerCase() : '';
+                const kind = uploadMime.startsWith('image/')
+                  ? 'image'
+                  : uploadMime.startsWith('video/')
+                  ? 'video'
+                  : ['jpg','jpeg','png','webp','gif','heic','heif','avif'].includes(ext)
+                  ? 'image'
+                  : ['mp4','mov','webm','m4v','mkv','avi'].includes(ext)
+                  ? 'video'
+                  : 'file';
+                encMeta = await window.PassframeCrypto.encryptJson(state.roomKey, {
+                  originalName: uploadName,
+                  mimeType: uploadMime,
+                  kind,
+                  width: dims[i]?.w || 0,
+                  height: dims[i]?.h || 0,
+                  uploader,
+                });
+                uploadPayload = new Blob([cipherBytes], { type: 'application/octet-stream' });
+                uploadName = `file-${i + 1}.enc`;
+                uploadMime = 'application/octet-stream';
+              }
               const signRes = await fetch(`/api/rooms/${state.room.code}/r2-upload`, {
                 method: 'POST',
                 headers: pinHeaders({ 'Content-Type': 'application/json' }),
-                body: JSON.stringify({ filename: f.name || safeName, contentType, size: f.size || 0 }),
+                body: JSON.stringify({
+                  filename: uploadName,
+                  contentType: uploadMime,
+                  size: uploadPayload.size || 0,
+                  encrypted: isEncrypted,
+                }),
               });
               if (!signRes.ok) { const errBody = await signRes.json().catch(() => ({})); throw new Error(errBody.error || 'Could not get R2 upload URL'); }
               const signed = await signRes.json();
-              await putFileWithProgress(signed.uploadUrl, f, contentType, (loaded) => {
+              await putFileWithProgress(signed.uploadUrl, uploadPayload, uploadMime, (loaded) => {
                 const pct = Math.min(99, Math.round(((completedBytes + loaded) / totalBytes) * 100));
                 if (fill) fill.style.width = `${pct}%`;
                 if (pctEl) pctEl.textContent = `${pct}%`;
@@ -918,19 +1109,31 @@
               method: 'POST',
               headers: pinHeaders({ 'Content-Type': 'application/json' }),
               body: JSON.stringify({
-                uploader,
-                files: [{ originalName: f.name || safeName, mimeType: f.type || 'application/octet-stream', size: f.size || 0, width: dims[i]?.w || 0, height: dims[i]?.h || 0, blobUrl, downloadUrl, storageKey }],
+                uploader: isEncrypted ? 'Encrypted' : uploader,
+                files: [{
+                  originalName: isEncrypted ? 'encrypted.enc' : (f.name || safeName),
+                  mimeType: isEncrypted ? 'application/octet-stream' : (f.type || 'application/octet-stream'),
+                  size: f.size || 0,
+                  width: dims[i]?.w || 0,
+                  height: dims[i]?.h || 0,
+                  blobUrl,
+                  downloadUrl,
+                  storageKey,
+                  encrypted: isEncrypted,
+                  encMeta,
+                }],
               }),
             });
             if (!saveRes.ok) { const errBody = await saveRes.json().catch(() => ({})); throw new Error(errBody.error || 'Could not save upload metadata'); }
             const data = await saveRes.json();
             savedCount += data.files.length;
             if (state.isSenderMode) {
-              state.senderSentItems.unshift(...data.files);
+              state.senderSentItems.unshift({ originalName: f.name || safeName, size: f.size || 0 });
               const listWrap = document.getElementById('sender-sent-list');
               const rows = document.getElementById('sender-sent-rows');
               if (listWrap && rows) { listWrap.hidden = false; rows.innerHTML = state.senderSentItems.map((item) => `<div class="sent-item"><span>${escapeHtml(item.originalName)}</span><span>✓ ${formatBytes(item.size)}</span></div>`).join(''); }
             } else {
+              await hydrateEncryptedRoom(data.room);
               state.room = data.room;
               renderRoomContent();
             }
@@ -994,6 +1197,7 @@
     if (pin && !/^\d{4}$/.test(pin)) { showToast('PIN must be exactly 4 digits', 'error'); return; }
     if (name) saveName(name);
     try {
+      const keyStr = await window.PassframeCrypto.generateRoomKey();
       const res = await fetch('/api/rooms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1005,8 +1209,8 @@
       closeModal('trip-modal');
       document.getElementById('trip-title-input').value = '';
       document.getElementById('trip-pin-input').value = '';
-      saveRecentRoom(data.room);
-      navigate(`/trip/${data.room.code}`);
+      saveRecentRoom(data.room, keyStr);
+      navigate(`/trip/${data.room.code}#k=${keyStr}`);
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -1016,7 +1220,13 @@
     if (!state.room) return;
     const url = getSenderShareUrl();
     document.getElementById('qr-modal-title').textContent = state.room.title;
-    document.getElementById('qr-modal-img').src = `/api/qr?text=${encodeURIComponent(url)}`;
+    const qrImg = document.getElementById('qr-modal-img');
+    if (state.roomKeyStr) {
+      qrImg.removeAttribute('src');
+      window.PassframeCrypto.makeQrDataUrl(url).then((dataUrl) => { qrImg.src = dataUrl; }).catch(() => {});
+    } else {
+      qrImg.src = `/api/qr?text=${encodeURIComponent(url)}`;
+    }
     document.getElementById('qr-modal-code').textContent = state.room.code;
     document.getElementById('qr-modal-url').textContent = url;
     document.getElementById('qr-modal-pin').hidden = !state.room.hasPin;

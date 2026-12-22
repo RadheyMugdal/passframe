@@ -2,7 +2,8 @@
   "version": 2,
   "rewrites": [
     { "source": "/drop/:code", "destination": "/index.html" },
-    { "source": "/trip/:code", "destination": "/index.html" }
+    { "source": "/trip/:code", "destination": "/index.html" },
+    { "source": "/beam/:code", "destination": "/index.html" }
   ],
   "headers": [
     {
