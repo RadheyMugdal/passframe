@@ -24,7 +24,17 @@ const EXPIRY_OPTIONS_MS = {
   '7d': 7 * 24 * 60 * 60 * 1000,
 };
 
+function isIDriveEnabled() {
+  return Boolean(
+    process.env.IDRIVE_ENDPOINT &&
+      process.env.IDRIVE_ACCESS_KEY_ID &&
+      process.env.IDRIVE_SECRET_ACCESS_KEY &&
+      process.env.IDRIVE_BUCKET_NAME
+  );
+}
+
 function isR2Enabled() {
+  if (isIDriveEnabled()) return true;
   return Boolean(
     process.env.R2_ACCOUNT_ID &&
       process.env.R2_ACCESS_KEY_ID &&
@@ -35,12 +45,44 @@ function isR2Enabled() {
 }
 
 function getStorageProvider() {
+  if (isIDriveEnabled()) return 'idrive';
   return isR2Enabled() ? 'r2' : 'blob';
 }
 
+function normalizeIDriveHost() {
+  const bucket = String(process.env.IDRIVE_BUCKET_NAME || '').trim();
+  let host = String(process.env.IDRIVE_ENDPOINT || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '')
+    .split('/')[0];
+  if (bucket && host.toLowerCase().startsWith(`${bucket.toLowerCase()}.`)) {
+    host = host.slice(bucket.length + 1);
+  }
+  return host;
+}
+
+function getActiveBucket() {
+  return isIDriveEnabled() ? String(process.env.IDRIVE_BUCKET_NAME || '').trim() : process.env.R2_BUCKET_NAME;
+}
+
 let _s3 = null;
+let _s3Provider = '';
 function getR2Client() {
-  if (!_s3) {
+  const provider = getStorageProvider();
+  if (_s3 && _s3Provider === provider) return _s3;
+  _s3Provider = provider;
+  if (provider === 'idrive') {
+    const host = normalizeIDriveHost();
+    _s3 = new S3Client({
+      region: String(process.env.IDRIVE_REGION || 'us-east-1').trim(),
+      endpoint: `https://${host}`,
+      credentials: {
+        accessKeyId: process.env.IDRIVE_ACCESS_KEY_ID,
+        secretAccessKey: process.env.IDRIVE_SECRET_ACCESS_KEY,
+      },
+    });
+  } else {
     _s3 = new S3Client({
       region: 'auto',
       endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
@@ -54,6 +96,13 @@ function getR2Client() {
 }
 
 function getR2PublicBase() {
+  if (isIDriveEnabled()) {
+    const explicit = String(process.env.IDRIVE_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+    if (explicit) return /^https?:\/\//i.test(explicit) ? explicit : `https://${explicit}`;
+    const bucket = String(process.env.IDRIVE_BUCKET_NAME || '').trim();
+    const host = normalizeIDriveHost();
+    return `https://${bucket}.${host}`;
+  }
   return String(process.env.R2_PUBLIC_URL || '').replace(/\/+$/, '');
 }
 
@@ -141,7 +190,7 @@ async function fetchJsonBlob(url) {
 async function r2GetJson(key) {
   try {
     const out = await getR2Client().send(
-      new GetObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: key })
+      new GetObjectCommand({ Bucket: getActiveBucket(), Key: key })
     );
     const text = await out.Body.transformToString();
     return JSON.parse(text);
@@ -153,7 +202,7 @@ async function r2GetJson(key) {
 async function r2HeadObject(key) {
   try {
     const out = await getR2Client().send(
-      new HeadObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: key })
+      new HeadObjectCommand({ Bucket: getActiveBucket(), Key: key })
     );
     return {
       size: Number(out.ContentLength) || 0,
@@ -167,7 +216,7 @@ async function r2HeadObject(key) {
 async function r2PutJson(key, data) {
   await getR2Client().send(
     new PutObjectCommand({
-      Bucket: process.env.R2_BUCKET_NAME,
+      Bucket: getActiveBucket(),
       Key: key,
       Body: JSON.stringify(data),
       ContentType: 'application/json',
@@ -179,7 +228,7 @@ async function r2PutJson(key, data) {
 async function r2ListKeys(prefix) {
   const out = await getR2Client().send(
     new ListObjectsV2Command({
-      Bucket: process.env.R2_BUCKET_NAME,
+      Bucket: getActiveBucket(),
       Prefix: prefix,
     })
   );
@@ -190,7 +239,7 @@ async function r2DeleteKeys(keys) {
   if (!keys.length) return;
   await getR2Client().send(
     new DeleteObjectsCommand({
-      Bucket: process.env.R2_BUCKET_NAME,
+      Bucket: getActiveBucket(),
       Delete: { Objects: keys.map((Key) => ({ Key })) },
     })
   );
@@ -198,7 +247,7 @@ async function r2DeleteKeys(keys) {
 
 async function createPresignedUploadUrl(key, contentType, contentLength) {
   const params = {
-    Bucket: process.env.R2_BUCKET_NAME,
+    Bucket: getActiveBucket(),
     Key: key,
     ContentType: contentType || 'application/octet-stream',
   };

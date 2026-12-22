@@ -1051,7 +1051,7 @@
     state.uploading = true;
 
     if (state.networkInfo?.mode === 'cloud') {
-      const useR2 = state.networkInfo?.storage === 'r2';
+      const useR2 = state.networkInfo?.storage === 'r2' || state.networkInfo?.storage === 'idrive';
       try {
         const blobMod = useR2 ? null : await import('https://esm.sh/@vercel/blob@3/client');
         const totalBytes = files.reduce((s, f) => s + (f.size || 0), 0) || 1;
