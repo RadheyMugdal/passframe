@@ -433,16 +433,16 @@
     appEl.innerHTML = `
       <section class="hero fade-up">
         <div>
-          <p class="eyebrow">iPhone · Android · Mac · Windows — No Number Needed</p>
+          <p class="eyebrow">End-to-End Encrypted · No App · No Number Needed</p>
           <h1 class="hero-title">Share full-quality photos across any phone — <em>no app, no number.</em></h1>
           <p class="hero-copy">
-            One scannable QR code replaces AirDrop limits and awkward WhatsApp number swaps. Share untouched photos, 4K clips, PDFs, or quick notes with friends, events, print shops, or strangers — auto-expiring links, optional PIN lock.
+            One scannable QR code replaces AirDrop limits and awkward WhatsApp number swaps. Every photo, video, PDF, and note is encrypted in your browser before it leaves your device — <strong>even we cannot view your files.</strong>
           </p>
         </div>
         <div class="hero-stats">
           <div class="stat-item"><strong>100%</strong><span>Original quality &amp; EXIF</span></div>
           <div class="stat-item"><strong>0</strong><span>Phone numbers or apps</span></div>
-          <div class="stat-item"><strong>PIN</strong><span>Optional 4-digit lock</span></div>
+          <div class="stat-item"><strong>E2EE</strong><span>AES-256 · private by design</span></div>
         </div>
       </section>
 
@@ -488,6 +488,27 @@
             <button class="btn btn-dark" type="button" id="start-beam-btn">Start Beam →</button>
           </div>
         </article>
+      </section>
+
+      <section class="trust-strip fade-up delay-2" aria-label="Privacy and encryption">
+        <div class="trust-head">
+          <span class="e2ee-badge">ZERO-KNOWLEDGE PRIVACY</span>
+          <strong>Even we can't see your photos.</strong>
+        </div>
+        <div class="trust-grid">
+          <div class="trust-item">
+            <span class="trust-num">01</span>
+            <div><strong>Encrypted before upload</strong><p>Photos, filenames, and notes are scrambled with AES-256-GCM inside your browser before leaving your device.</p></div>
+          </div>
+          <div class="trust-item">
+            <span class="trust-num">02</span>
+            <div><strong>Key stays in your QR link</strong><p>The unlock key lives only in the URL <code>#hash</code> fragment — browsers never send it to our servers.</p></div>
+          </div>
+          <div class="trust-item">
+            <span class="trust-num">03</span>
+            <div><strong>Direct P2P or auto-wipe</strong><p>Use Direct Beam so files never touch cloud storage, or let encrypted rolls auto-delete after 15m–7d.</p></div>
+          </div>
+        </div>
       </section>
 
       <section class="join-bar fade-up delay-2">
