@@ -263,6 +263,14 @@ async function createPresignedUploadUrl(key, contentType, contentLength) {
   return { uploadUrl, publicUrl, key };
 }
 
+async function createPresignedGetUrl(key, expiresIn = 3600) {
+  const cmd = new GetObjectCommand({
+    Bucket: getActiveBucket(),
+    Key: key,
+  });
+  return getSignedUrl(getR2Client(), cmd, { expiresIn });
+}
+
 async function readRoomMeta(code) {
   if (!ROOM_CODE_REGEX.test(code)) return null;
   if (isR2Enabled()) {
@@ -301,7 +309,20 @@ async function readRoom(code) {
       Promise.all(metaKeys.map((k) => r2GetJson(k))),
       Promise.all(noteKeys.map((k) => r2GetJson(k))),
     ]);
-    const files = filesRaw.filter(Boolean).sort((a, b) => (b.uploadedAt || 0) - (a.uploadedAt || 0));
+    const filesRawList = filesRaw.filter(Boolean).sort((a, b) => (b.uploadedAt || 0) - (a.uploadedAt || 0));
+    const files = isIDriveEnabled()
+      ? await Promise.all(
+          filesRawList.map(async (f) => {
+            if (!f.storageKey) return f;
+            try {
+              const signedGet = await createPresignedGetUrl(f.storageKey, 3600);
+              return { ...f, url: signedGet, downloadUrl: signedGet, blobUrl: signedGet };
+            } catch {
+              return f;
+            }
+          })
+        )
+      : filesRawList;
     const notes = notesRaw.filter(Boolean).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     return {
       code: room.code,
@@ -502,6 +523,7 @@ module.exports = {
   inferKind,
   r2HeadObject,
   createPresignedUploadUrl,
+  createPresignedGetUrl,
   readRoomMeta,
   roomExists,
   readRoom,
