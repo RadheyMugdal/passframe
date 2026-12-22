@@ -436,7 +436,7 @@
           <p class="eyebrow">End-to-End Encrypted · No App · No Number Needed</p>
           <h1 class="hero-title">Share full-quality photos across any phone — <em>no app, no number.</em></h1>
           <p class="hero-copy">
-            One scannable QR code replaces AirDrop limits and awkward WhatsApp number swaps. Every photo, video, PDF, and note is encrypted in your browser before it leaves your device — <strong>even we cannot view your files.</strong>
+            One scannable QR code replaces AirDrop limits and awkward WhatsApp number swaps. Every photo, video, PDF, and note is end-to-end encrypted right in your browser before it leaves your device.
           </p>
         </div>
         <div class="hero-stats">
@@ -452,7 +452,7 @@
             <span class="mode-index">01 · INSTANT 1-ON-1 · E2EE</span>
             <h2 class="mode-title">Quick Drop</h2>
             <p class="mode-desc">
-              Receive encrypted photos, videos, PDFs, or notes from anyone without sharing your number. Encrypted in the browser before upload — even we cannot view them.
+              Receive encrypted photos, videos, PDFs, or notes from anyone without sharing your number. Encrypted directly in your browser with AES-256-GCM before upload.
             </p>
           </div>
           <div class="mode-footer">
@@ -492,21 +492,21 @@
 
       <section class="trust-strip fade-up delay-2" aria-label="Privacy and encryption">
         <div class="trust-head">
-          <span class="e2ee-badge">ZERO-KNOWLEDGE PRIVACY</span>
-          <strong>Even we can't see your photos.</strong>
+          <span class="e2ee-badge">END-TO-END ENCRYPTED</span>
+          <strong>Built for private sharing.</strong>
         </div>
         <div class="trust-grid">
           <div class="trust-item">
             <span class="trust-num">01</span>
-            <div><strong>Encrypted before upload</strong><p>Photos, filenames, and notes are scrambled with AES-256-GCM inside your browser before leaving your device.</p></div>
+            <div><strong>Encrypted before upload</strong><p>Photos, filenames, and notes are encrypted with AES-256-GCM inside your browser before leaving your device.</p></div>
           </div>
           <div class="trust-item">
             <span class="trust-num">02</span>
-            <div><strong>Key stays in your QR link</strong><p>The unlock key lives only in the URL <code>#hash</code> fragment — browsers never send it to our servers.</p></div>
+            <div><strong>Keys stay in your link</strong><p>The decryption key lives only in the URL <code>#hash</code> fragment — browsers never transmit it to our servers.</p></div>
           </div>
           <div class="trust-item">
             <span class="trust-num">03</span>
-            <div><strong>Direct P2P or auto-wipe</strong><p>Use Direct Beam so files never touch cloud storage, or let encrypted rolls auto-delete after 15m–7d.</p></div>
+            <div><strong>Direct P2P or auto-wipe</strong><p>Use Direct Beam for device-to-device transfers, or let encrypted rolls expire automatically after 15m–7d.</p></div>
           </div>
         </div>
       </section>
